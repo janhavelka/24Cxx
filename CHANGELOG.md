@@ -13,6 +13,11 @@
 - Route ROM printf output to UART0 in the ESP32-S3 Arduino example, so Arduino
   core logs no longer interleave with CLI output on the USB Serial/JTAG console.
   Those diagnostics now need a USB-serial adapter on GPIO43.
+- Stop recompiling the Arduino framework on every PlatformIO build.
+  `generate_version.py` now also runs as a `post:` script and adds the build
+  time and commit to project sources only (bench host: 155 s framework build,
+  then 41 s per repeat build). Without the `post:` entry it warns and keeps the
+  old global defines.
 - Reject duplicate HIL evidence fields and inconsistent write-commit, byte-count
   or stage records; recheck saved preimages before programming and soaking.
 - Checkpoint each finite HIL step before sending commands, and prevent report

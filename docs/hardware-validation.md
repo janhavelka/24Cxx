@@ -255,9 +255,11 @@ $env:PLATFORMIO_BUILD_SRC_FLAGS = "-DEEPROM24CXX_I2C_FREQUENCY_HZ=1000000"
 .\scripts\pio.cmd run -e esp32s3dev
 ```
 
-Each PlatformIO build currently recompiles the whole Arduino framework because
-the build-time metadata defines change on every run. Expect several minutes per
-build, including `-t upload` right after a build.
+`scripts/generate_version.py` runs twice per build. The `pre:` run syncs
+`Version.h`; the `post:` run adds the build time and git commit only to project
+sources. The framework and libraries keep stable flags, so a repeat build
+recompiles only the project files. Changing the build directory or global
+`build_flags` still compiles the framework once for that directory.
 
 Both examples pass `timeout` to ESP-IDF's I2C driver, which counts in whole
 RTOS ticks and rounds down. A raw value could therefore expire early. On the
@@ -356,8 +358,9 @@ The 2026-12-04 run was serial-only and covered these items:
   write) and item 12 (`iface_reset` on an idle bus).
 
 Items 1, 5, 6 and 8 remain open, as do the captures and WP parts of the items
-above. For item 1, the marking, supply and WP level were not inspected; WP was
-only inferred from the successful writes.
+above. For item 1, the operator confirmed the 3.3 V supply, which matches the
+board schematic. The chip marking and WP level were not inspected; WP was only
+inferred from the successful writes.
 
 Any power-loss, long-term retention or endurance qualification requires its own
 controlled test and evidence; a successful readback is not that qualification.

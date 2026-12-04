@@ -117,7 +117,10 @@ idf.py -C examples/esp_idf/basic set-target esp32s3 build
 
 The IDF example resolves its component dependency from the checkout folder name,
 so `24Cxx` and renamed package checkouts work. `library.json` is the version source;
-run `python scripts/generate_version.py sync` after changing it.
+run `python scripts/generate_version.py sync` after changing it. PlatformIO runs
+the same script as `pre:` and `post:` extra scripts; the `post:` run adds the
+build time and commit to project sources only, so repeat builds reuse the
+compiled framework.
 
 Configure example pins in `examples/common/BoardConfig.h` for your board. Startup
 and ordinary diagnostics never program EEPROM. Use the explicit CLI memory-write

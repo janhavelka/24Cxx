@@ -10,7 +10,7 @@ was attached, so bus timing, SCL rate and electrical margins are not measured.
 | --- | --- |
 | Board | ESP32-S3 (QFN56, revision v0.2, 4 MB flash, 2 MB PSRAM) head board; native USB Serial/JTAG console |
 | EEPROM | ZD24C02B-MAGMT per the board schematic (marking not inspected); A2 high, A1/A0 low, so base address 0x54. WP not measured; writes were accepted and verified, so it did not block them |
-| Supply | 3.3 V nominal, not measured |
+| Supply | 3.3 V, confirmed by the operator; the Likal_coils schematic feeds EEPROM VCC (and A2) from the switched +3V3_HEAD_SW rail. Not measured on the bench |
 | Bus | SDA GPIO8, SCL GPIO9; pull-ups not inspected. Shared with five other devices that ACK at 0x2A, 0x3C, 0x4B (a TMP117 per the schematic), 0x50 and 0x51 |
 | Firmware | `esp32s3dev` Arduino-ESP32 3.3.11 example from commit 139e76c: the default 100 kHz build, plus 400 kHz, 800 kHz and 1 MHz builds through `EEPROM24CXX_I2C_FREQUENCY_HZ` |
 
@@ -155,6 +155,9 @@ placement, so some pages received more), roughly 0.5% of the rated
 Follow-up: the examples now round I2C timeouts up to whole RTOS ticks, and the
 S3 Arduino example keeps core logs on UART0. Both changes are untested on
 hardware; see [bus clock, timeout and board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
+The build metadata defines now reach only project sources, so repeat builds
+reuse the framework: on 2026-12-04 a framework rebuild took 155 s and the
+following S3 build 41 s, recompiling only the four project files.
 
 Not covered: WP behavior, interrupting a restoration, electrical timing and
 margins, power-cut, retention, endurance qualification, USB disconnect,
