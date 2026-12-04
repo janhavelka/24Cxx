@@ -161,6 +161,15 @@ class PayloadAndEvidenceTests(unittest.TestCase):
         with self.assertRaises(hil.EvidenceError):
             hil.validate_output("read 0 1", output.rstrip("\n"))
 
+    def test_error_status_names_with_digits_are_errors(self):
+        for status in ("I2C_ERROR", "I2C_NACK_ADDR"):
+            with self.subTest(status=status):
+                match = hil.ERROR.search(f"> [E] {status} detail=2: I2C transaction failed\n")
+                self.assertIsNotNone(match)
+                self.assertEqual(match[1], status)
+                with self.assertRaises(hil.EvidenceError):
+                    hil.validate_output("health", f"[E] {status} detail=2: I2C transaction failed\n")
+
     def test_admission_ok_prompt_is_not_success(self):
         for output in ("[I] OK detail=0\n> ", "CLI accepted: command=read session=1\n> ",
                        "CLI result: command=read session=1 outcome=SUCCESS status=OK code=0 detail=0\n"):

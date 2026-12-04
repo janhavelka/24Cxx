@@ -36,10 +36,13 @@ else()
     endforeach()
     find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
     add_test(NAME hil_runner COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tools -p "test_hil_*.py")
-    set_tests_properties(hil_runner PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     add_executable(eeprom24cxx_cli_host test/cli_host/main.cpp examples/common/Eeprom24CxxCli.cpp)
     target_include_directories(eeprom24cxx_cli_host PRIVATE examples/common)
     target_link_libraries(eeprom24cxx_cli_host PRIVATE EEPROM24Cxx)
+    # The host CLI lets the runner and bench flow tests run instead of skipping.
+    set_tests_properties(hil_runner PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      ENVIRONMENT "EEPROM24CXX_CLI_HOST=$<TARGET_FILE:eeprom24cxx_cli_host>")
     add_test(NAME cli_transcript COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_cli_transcript.py" $<TARGET_FILE:eeprom24cxx_cli_host>)
   endif()
 endif()

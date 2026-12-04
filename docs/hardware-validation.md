@@ -240,6 +240,77 @@ cannot shorten the geometry's required wait. GPIO pins and bus frequency are
 application configuration; `bus` reports them without reconfiguring the shared
 controller. Repeat a campaign after each intentional clock/adapter change.
 
+## Bench tools
+
+`tools/hil_bench.py` runs longer bench checks with the runner's serial framing
+and evidence checks. It has four modes:
+
+| Mode | What it does |
+| --- | --- |
+| `bench` | Scans, repeated full reads, selftests, a current-address read and read stress, with the firmware's `elapsed-ms` timings. With a write window it adds verified fills, a page-crossing `wverify`, equal and one-byte `uverify`, the Zetta last-byte wrap (whole-array window only) and the five scratch suites, each followed by a full read. |
+| `procedures` | The manual procedures above: admission and stepping, cancel and owner timeout during programming, deadline, timed wait and chunk limits, equal update, command coverage, `stop`, `recover` and `iface_reset`. `--absent-address`, `--tight-timeout-ms` and `--alt-model` add the absent-target NACK/OFFLINE, tight-timeout and same-capacity profile procedures. |
+| `soak` | A seeded random mix of fills, writes, updates, scratch suites, stress, selftests and partial reads for `--seconds` or `--hours`. A full read follows every programming step. Scan, health and counters are checked every `--scan-interval` seconds. |
+| `timeouts` | For each `--timeouts` value, rebinds with that transaction timeout and runs selftests and a read stress, counting failures and framework core logs such as `[E][esp32-hal-i2c-ng.c:372]`. Then restores the original timeout. |
+
+Every mode needs `--port`, `--model`, `--address` and `--out`; nothing is
+guessed. The CLI must already be bound to that model and address, or `--bind`
+stages them and runs `begin` first. `--expect-acks` gives the exact full-scan
+ACK set; without it, every scan must match the first. `--bus-hz` checks the
+configured `bus` frequency.
+
+Programming uses the runner's opt-in: `--allow-write` with `--scratch-address`
+and `--scratch-length` (1..256 bytes). Without it, `bench`, `procedures` and
+`timeouts` skip their programming steps, the tool refuses any programming
+command before sending it, and the final `xfer_stats` must show no physical
+write. `soak` always needs the opt-in. `array-before.bin` is saved before the
+first write. When a run completes, the tool restores the window with `uverify`
+and compares the whole array with `array-before.bin`.
+
+The first failed check stops the run; nothing is retried or restored. A
+stopped procedure can leave `job auto 0`, a deadline, changed limits, timeout,
+address or model, or a retained scratch backup: check `job`, `deadline`,
+`settings` and `scratch` before continuing. In the timeout sweep, a failed
+selftest or stress is recorded and the sweep continues; a failed verified fill
+stops it.
+
+An example for the 2026-12-04 board: a ZD24C02B strapped at 0x54 on a bus
+shared with devices at 0x2A, 0x3C, 0x4B, 0x50 and 0x51. Use your own port,
+address and ACK set. The examples start at the driver default 0x50, so
+`--bind` is needed once after each reset:
+
+```powershell
+python tools/hil_bench.py bench --port COM5 --model zetta --address 0x54 --bind --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --bus-hz 100000 --out build-hil
+python tools/hil_bench.py bench --port COM5 --model zetta --address 0x54 --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --out build-hil --allow-write --scratch-address 0 --scratch-length 256 --scratch-rounds 10
+python tools/hil_bench.py procedures --port COM5 --model zetta --address 0x54 --out build-hil --allow-write --scratch-address 0 --scratch-length 64 --absent-address 0x55 --alt-model 24c02 --tight-timeout-ms 1
+python tools/hil_bench.py soak --port COM5 --model zetta --address 0x54 --out build-hil --allow-write --scratch-address 0 --scratch-length 256 --hours 1
+python tools/hil_bench.py timeouts --port COM5 --model zetta --address 0x54 --out build-hil --timeouts 1,2,3,5
+```
+
+Each run creates a new directory under `--out` with `report.json` (checks,
+metrics, failure, host provenance), `transcript.txt` and `array-before.bin`;
+`soak` keeps rotating `soak-transcript.txt` and `soak-events.jsonl` instead of
+a transcript. Exit codes match the runner: 0 PASS, 1 FAIL, 2 INCONCLUSIVE. The
+results are serial evidence only; they do not measure bus timing, WP,
+retention or endurance.
+
+`tools/hil_flash.py` writes an image with esptool on an explicit port and
+returns esptool's exit status. It runs `python -m esptool`, or the script or
+executable given by `--esptool` (a script runs with `--python`). `--after`
+defaults to esptool's `hard_reset`; use `watchdog_reset` only for a board that
+a USB reset leaves in download mode (see the
+[board notes](#bus-clock-timeout-and-board-notes)). `--dry-run` prints the
+command. With PlatformIO's bundled esptool:
+
+```powershell
+python tools/hil_flash.py --port COM5 --chip esp32s3 --after watchdog_reset --python $env:USERPROFILE\.platformio\penv\Scripts\python.exe --esptool $env:USERPROFILE\.platformio\packages\tool-esptoolpy\esptool.py .pio\build\esp32s3dev\firmware.factory.bin
+```
+
+The offline tests (`python -m unittest discover -s tools -p "test_*.py"`) cover
+argument checks, the programming guard and the parsers. With
+`EEPROM24CXX_CLI_HOST` set to a built `eeprom24cxx_cli_host`, they also run
+each mode against the host CLI and its modeled EEPROM; CTest sets it, so CI
+runs these flows. That is not hardware evidence.
+
 ## Bus clock, timeout and board notes
 
 The bus clock is a build-time setting, `EEPROM24CXX_I2C_FREQUENCY_HZ` (default

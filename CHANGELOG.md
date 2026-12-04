@@ -18,6 +18,10 @@
   time and commit to project sources only (bench host: 155 s framework build,
   then 41 s per repeat build). Without the `post:` entry it warns and keeps the
   old global defines.
+- Recognize CLI error statuses that contain digits, such as `I2C_ERROR` and
+  `I2C_NACK_ADDR`, in the HIL runner's error checks and early rejection stop.
+- Run the HIL runner and bench flow tests against the host CLI under CTest
+  (and therefore in CI) instead of skipping them.
 - Reject duplicate HIL evidence fields and inconsistent write-commit, byte-count
   or stage records; recheck saved preimages before programming and soaking.
 - Checkpoint each finite HIL step before sending commands, and prevent report
@@ -80,6 +84,13 @@
 
   Also document how to build clock variants and that every device on a shared
   bus must be rated for the chosen clock.
+- Bench tools in `tools/hil_bench.py`, based on the 2026-12-04 session scripts:
+  a functional and speed benchmark, the scheduler and fault procedures, a mixed
+  write/read soak and a transaction-timeout sweep. Port, address, ACK set and
+  clock come from arguments. Programming needs `--allow-write` and a scratch
+  window, and the first failure stops the run. `tools/hil_flash.py` runs
+  esptool `write_flash` on an explicit port, with `--after watchdog_reset` as
+  an option.
 - Python HIL firmware expectations, read-only rejection matrix, optional heap
   limits and physical-write counter checks; grouped host help and progress.
 - JSON/Markdown qualification reports with host provenance, explicit omitted

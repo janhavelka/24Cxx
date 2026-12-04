@@ -44,7 +44,7 @@ TERMINAL = re.compile(
     r"^CLI result: command=(\w+) session=([1-9][0-9]*) "
     r"outcome=(SUCCESS|FAILED|CANCELLED|TIMED_OUT) status=(\w+) code=(-?[0-9]+) detail=(-?[0-9]+)(?=\n)", re.M)
 REBOOT = re.compile(r"^(?:Guru Meditation|Brownout|ESP-ROM:|rst:0x|Traceback|Diagnostic CLI; application owns the bus\.|Startup is read-only\.)", re.M)
-ERROR = re.compile(r"(?:^|> )\[E\] ([A-Z_]+)\b[^\n]*", re.M)
+ERROR = re.compile(r"(?:^|> )\[E\] ([A-Z][A-Z0-9_]*)\b[^\n]*", re.M)
 
 
 class EvidenceError(ValueError):
