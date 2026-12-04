@@ -152,6 +152,10 @@ placement, so some pages received more), roughly 0.5% of the rated
   The build script appends build-time metadata defines to the global build
   environment.
 
+Follow-up: the examples now round I2C timeouts up to whole RTOS ticks, and the
+S3 Arduino example keeps core logs on UART0. Both changes are untested on
+hardware; see [bus clock, timeout and board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
+
 Not covered: WP behavior, interrupting a restoration, electrical timing and
 margins, power-cut, retention, endurance qualification, USB disconnect,
 stuck-bus recovery, ESP32-S2, the native ESP-IDF example on hardware and other

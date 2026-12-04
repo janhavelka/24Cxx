@@ -15,6 +15,19 @@ retries and do not retain stack-buffer pointers. Their timeout includes acquirin
 the bus lock and completing the transaction. Release the lock before returning;
 never hold it across an EEPROM programming wait.
 
+If the platform counts timeouts in scheduler ticks and rounds down, as ESP-IDF's
+`i2c_master` does with `pdMS_TO_TICKS`, a raw timeout can expire before the
+requested time. A sub-tick value can even become zero ticks. Round it up so the
+platform never gives up early; the ESP32 examples use `rtosTimeoutMs()` from
+`examples/common/RtosTimeout.h`. Each rounded wait can last up to two ticks
+longer than `Config::i2cTimeoutMs`. ESP-IDF also applies the timeout to every
+wait inside one call (bus lock, each chunk, completion). An ESP32 callback is
+therefore not strictly bounded by that value.
+
+Clockless write waits rely on that bound. On such platforms, either supply
+`Config::nowMs`, as the examples do, or raise `Config::writeCycleMs` by the
+expected overrun.
+
 Current-address access requires explicit `supportsCurrentAddressRead = true`.
 Then `i2cWriteRead` must also accept a null TX pointer with zero TX length and
 issue a pure read. Existing adapters can leave this capability disabled. The

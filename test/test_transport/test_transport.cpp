@@ -105,7 +105,7 @@ struct WriteProtectPin {
 
 int main() {
   WireStub wire;
-  eeprom24cxx_cli::WireTransport<WireStub> transport(wire, record);
+  eeprom24cxx_cli::WireTransport<WireStub> transport(wire, 1000, record);
   const uint8_t data[4]{0, 1, 2, 3};
   uint8_t output[4]{};
   CHECK(transport.write(0x50, data, 4, 50).writeCommit == WriteCommit::NOT_COMMITTED);
@@ -125,15 +125,15 @@ int main() {
   auto result = transport.write(0x50, data, 4, 50);
   CHECK(result.ok() && result.completedTxBytes == 4);
   CHECK(wire.physical == 1 && counters.attempts == 1 && counters.failures == 0);
-  CHECK(wire.observedTimeout == 50 && wire.timeout == 700 && !wire.locked);
+  CHECK(wire.observedTimeout == 51 && wire.timeout == 700 && !wire.locked);
   wire.error = 2;
   result = transport.write(0x50, data, 4, 25);
   CHECK(result.code == TransportCode::NACK_UNSPECIFIED);
   CHECK(result.writeCommit == WriteCommit::INDETERMINATE && result.completedTxBytes == 0);
-  CHECK(wire.observedTimeout == 25 && wire.timeout == 700 && !wire.locked);
+  CHECK(wire.observedTimeout == 26 && wire.timeout == 700 && !wire.locked);
   result = transport.probe(0x50, 15);
   CHECK(result.code == TransportCode::NACK_ADDRESS && result.writeCommit == WriteCommit::NOT_APPLICABLE);
-  CHECK(wire.observedTimeout == 15 && wire.timeout == 700);
+  CHECK(wire.observedTimeout == 16 && wire.timeout == 700);
   wire.error = 5;
   CHECK(transport.write(0x50, data, 4, 50).code == TransportCode::TIMEOUT);
   CHECK(wire.timeout == 700 && !wire.locked);
@@ -143,14 +143,14 @@ int main() {
   result = transport.read(0x50, data, 2, output, 4, 35);
   CHECK(result.ok() && result.completedTxBytes == 2 && result.completedRxBytes == 4);
   CHECK(output[0] == 0x20 && output[3] == 0x23 && wire.physical == beforeRead + 1);
-  CHECK(!wire.locked && !wire.deferred && wire.timeout == 700 && wire.observedTimeout == 35);
+  CHECK(!wire.locked && !wire.deferred && wire.timeout == 700 && wire.observedTimeout == 36);
   const auto beforeCurrent = wire.physical;
   const auto beforeCurrentTx = wire.payloadSent;
   const auto beforeCurrentBegins = wire.beginnings;
   result = transport.read(0x50, nullptr, 0, output, 4, 20);
   CHECK(result.ok() && result.completedTxBytes == 0 && result.completedRxBytes == 4);
   CHECK(wire.physical == beforeCurrent + 1 && wire.payloadSent == beforeCurrentTx);
-  CHECK(wire.beginnings == beforeCurrentBegins && !wire.locked && wire.observedTimeout == 20 && wire.timeout == 700);
+  CHECK(wire.beginnings == beforeCurrentBegins && !wire.locked && wire.observedTimeout == 21 && wire.timeout == 700);
   wire.delivered = 2; wire.readable = 2;
   result = transport.read(0x50, data, 1, output, 4, 35);
   CHECK(result.code == TransportCode::IO_ERROR && result.completedRxBytes == 2);
@@ -181,6 +181,38 @@ int main() {
   result = transport.read(0x50, data, 2, output, 4, 50);
   CHECK(result.writeCommit == WriteCommit::NOT_APPLICABLE && !transport.ready());
   CHECK(wire.physical == 1 && wire.payloadSent == 0 && !wire.locked && wire.timeout == 700);
+
+  // ESP-IDF converts milliseconds with pdMS_TO_TICKS (rounding down), and an
+  // N-tick wait can end just after N-1 periods. The platform value must survive
+  // both, stay minimal, and exceed the request by less than two ticks plus 1 ms.
+  using eeprom24cxx_cli::rtosTimeoutMs;
+  static_assert(rtosTimeoutMs(1, 1000, UINT16_MAX) == 2, "1 kHz adds one tick");
+  static_assert(rtosTimeoutMs(50, 1000, UINT16_MAX) == 51, "default at 1 kHz");
+  static_assert(rtosTimeoutMs(1, 100, UINT16_MAX) == 20, "below one 100 Hz tick");
+  static_assert(rtosTimeoutMs(10, 100, UINT16_MAX) == 20, "exactly one 100 Hz tick");
+  static_assert(rtosTimeoutMs(11, 100, UINT16_MAX) == 30, "just over one 100 Hz tick");
+  static_assert(rtosTimeoutMs(50, 100, UINT16_MAX) == 60, "default at 100 Hz");
+  static_assert(rtosTimeoutMs(UINT16_MAX, 1000, UINT16_MAX) == UINT16_MAX, "Wire cap");
+  static_assert(rtosTimeoutMs(7, 0, UINT16_MAX) == 7, "tickless platform");
+  for (const uint32_t hz : {100U, 128U, 250U, 300U, 1000U}) {
+    for (uint32_t requested = 1; requested <= 2000; ++requested) {
+      const uint32_t platform = rtosTimeoutMs(requested, hz, UINT32_MAX);
+      const uint64_t ticks = uint64_t{platform} * hz / 1000U;
+      CHECK(ticks >= 1 && (ticks - 1U) * 1000U >= uint64_t{requested} * hz);
+      const uint64_t fewerTicks = uint64_t{platform - 1U} * hz / 1000U;
+      CHECK(fewerTicks == 0 || (fewerTicks - 1U) * 1000U < uint64_t{requested} * hz);
+      CHECK(uint64_t{platform} * hz < uint64_t{requested} * hz + 2000U + hz);
+    }
+  }
+  CHECK(eeprom24cxx_cli::idfTimeoutMs(5, 100) == 20 && eeprom24cxx_cli::idfTimeoutMs(50, 1000) == 51);
+  CHECK(eeprom24cxx_cli::idfTimeoutMs(UINT32_MAX, 1000) == 4294967);
+  CHECK(eeprom24cxx_cli::idfTimeoutMs(UINT32_MAX, 100) == 42949672);
+  CHECK(eeprom24cxx_cli::idfTimeoutMs(UINT32_MAX, 0) == INT_MAX);
+  wire = {};
+  eeprom24cxx_cli::WireTransport<WireStub> slowTick(wire, 100);
+  slowTick.setReady(true);
+  CHECK(slowTick.write(0x50, data, 4, 5).ok() && wire.observedTimeout == 20 && wire.timeout == 700);
+  CHECK(slowTick.probe(0x50, UINT16_MAX).ok() && wire.observedTimeout == UINT16_MAX && wire.timeout == 700);
 
   constexpr eeprom24cxx_cli::IdfResultMapper idf{0, 1, 2, 3, 4};
   result = idf.transaction(0, 9, 0, true);

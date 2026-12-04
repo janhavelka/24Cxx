@@ -21,6 +21,8 @@
 #include "../common/Esp32BusRecovery.h"
 #if CONFIG_IDF_TARGET_ESP32S3
 #include <driver/usb_serial_jtag.h>
+#include <esp_rom_sys.h>
+#include <esp_rom_uart.h>
 #include <hal/usb_serial_jtag_ll.h>
 #elif CONFIG_IDF_TARGET_ESP32S2
 #include <USB.h>
@@ -46,6 +48,12 @@ bool initializeConsole() {
   console.stats().baud = board::SERIAL_BAUD;
 #if CONFIG_IDF_TARGET_ESP32S3
   console.stats().backend = "usb-serial-jtag";
+  // Arduino core logs (log_e and friends) print through the ROM printf output
+  // channels, which also reached this USB Serial/JTAG port mid-line. Route ROM
+  // printf to UART0 (GPIO43) only. Panic output keeps its own USB path. ESP_LOG
+  // and stdout still use the SDK console; Arduino already silences i2c.master.
+  esp_rom_install_channel_putc(1, esp_rom_output_putc);
+  esp_rom_install_channel_putc(2, nullptr);
   usb_serial_jtag_driver_config_t config{};
   config.tx_buffer_size = 1024;
   config.rx_buffer_size = 1024;
@@ -99,7 +107,7 @@ eeprom24cxx_cli::TransferStats transfers;
 void recordTransfer(bool ok, eeprom24cxx_cli::BusTransferKind kind) {
   transfers.record(ok, kind);
 }
-eeprom24cxx_cli::WireTransport<TwoWire> transport(Wire, recordTransfer);
+eeprom24cxx_cli::WireTransport<TwoWire> transport(Wire, configTICK_RATE_HZ, recordTransfer);
 TransportResult writeI2c(uint8_t address, const uint8_t* data, size_t length,
                          uint32_t timeoutMs, void*) {
   return transport.write(address, data, length, timeoutMs);

@@ -2,9 +2,22 @@
 
 // SDK constants supplied by the native adapter keep this error/effect policy
 // directly testable without importing ESP-IDF into the host or library core.
+#include <climits>
+#include <cstdint>
 #include "EEPROM24Cxx/Types.h"
+#include "RtosTimeout.h"
 
 namespace eeprom24cxx_cli {
+// i2c_master_* calls take int milliseconds and wait in whole RTOS ticks. Pass
+// configTICK_RATE_HZ so a requested timeout never expires early (see RtosTimeout.h).
+// The cap also keeps pdMS_TO_TICKS's 32-bit multiplication from wrapping.
+inline int idfTimeoutMs(uint32_t requestedMs, uint32_t tickRateHz) {
+  const uint32_t intLimit = static_cast<uint32_t>(INT_MAX);
+  const uint32_t tickLimit = tickRateHz ? UINT32_MAX / tickRateHz : intLimit;
+  return static_cast<int>(rtosTimeoutMs(requestedMs, tickRateHz,
+                                        tickLimit < intLimit ? tickLimit : intLimit));
+}
+
 struct IdfResultMapper {
   int32_t ok;
   int32_t timeout;

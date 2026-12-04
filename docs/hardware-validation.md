@@ -260,19 +260,27 @@ the build-time metadata defines change on every run. Expect several minutes per
 build, including `-t upload` right after a build.
 
 Both examples pass `timeout` to ESP-IDF's I2C driver, which counts in whole
-RTOS ticks. Choose a value that covers the longest transaction plus one tick:
+RTOS ticks and rounds down. A raw value could therefore expire early. On the
+2026-12-04 bench at 1 MHz, `timeout 1` failed 13 of 30 selftests on the Arduino
+build (1 kHz tick). In the native IDF example (100 Hz tick), any value below
+10 ms became zero ticks.
 
-- The Arduino build ticks at 1 kHz. At 1 MHz on the 2026-12-04 bench,
-  `timeout 1` failed 13 of 30 selftests, while 2 ms and above were reliable.
-  At 100 kHz a 32-byte chunk alone takes about 3.2 ms.
-- The native IDF example ticks at 100 Hz, so values below 10 ms round to zero
-  ticks.
+The examples now round each timeout up with `rtosTimeoutMs()` in
+`examples/common/RtosTimeout.h`, so no ESP-IDF wait is shorter than requested.
+Each wait can last up to two ticks longer: 51 ms for the default 50 ms at
+1 kHz, and 60 ms at 100 Hz. ESP-IDF applies the timeout to every wait inside
+one call (bus lock, each chunk, completion), so a whole call could already run
+past it. The timeout must still cover the transaction itself; at 100 kHz a
+32-byte chunk takes about 3.2 ms on the wire. The rounding has not yet been
+re-verified on hardware.
 
-The default 50 ms covers both builds.
-
-On the ESP32-S3 Arduino example, Arduino core error logs can appear inside CLI
-output on the USB Serial/JTAG console. Treat such lines as diagnostics, not CLI
-results.
+The ESP32-S3 Arduino example now sends ROM printf output to UART0 (GPIO43)
+only, so Arduino core logs no longer interleave with CLI output on the USB
+Serial/JTAG console. The same applies to early SDK logs and task-watchdog and
+brownout messages: use a USB-serial adapter on GPIO43 to see them. Panic output
+still reaches USB. SDK `ESP_LOG` output still uses the SDK console and could
+still appear on USB; Arduino already silences `i2c.master`. This change is
+also not yet verified on hardware.
 
 On Arduino-ESP32 3.3.11, a read from an absent address fails as I2C_ERROR, not
 I2C_NACK_ADDR: the read path returns `ESP_ERR_INVALID_STATE` for both a NACK and

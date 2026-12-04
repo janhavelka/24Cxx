@@ -137,7 +137,7 @@ TransportResult writeI2c(uint8_t address, const uint8_t* data, size_t length,
   if (!app.ready || address < 0x50 || address > 0x57 || !app.devices[address - 0x50] ||
       !data || !length || !timeoutMs || timeoutMs > INT_MAX)
     return TransportResult::Error(TransportCode::IO_ERROR, ESP_ERR_INVALID_ARG, WriteCommit::NOT_COMMITTED);
-  return finish(i2c_master_transmit(app.devices[address - 0x50], data, length, static_cast<int>(timeoutMs)), length, 0, true);
+  return finish(i2c_master_transmit(app.devices[address - 0x50], data, length, eeprom24cxx_cli::idfTimeoutMs(timeoutMs, configTICK_RATE_HZ)), length, 0, true);
 }
 TransportResult readI2c(uint8_t address, const uint8_t* tx, size_t txLength,
                         uint8_t* rx, size_t rxLength, uint32_t timeoutMs, void*) {
@@ -145,12 +145,12 @@ TransportResult readI2c(uint8_t address, const uint8_t* tx, size_t txLength,
       (txLength && !tx) || txLength > 2 || !rx || !rxLength || !timeoutMs || timeoutMs > INT_MAX)
     return TransportResult::Error(TransportCode::IO_ERROR, ESP_ERR_INVALID_ARG, WriteCommit::NOT_APPLICABLE);
   return finish(eeprom24cxx_cli::idfReadTransaction(app.devices[address - 0x50], tx, txLength, rx, rxLength,
-      static_cast<int>(timeoutMs), i2c_master_receive, i2c_master_transmit_receive), txLength, rxLength, false);
+      eeprom24cxx_cli::idfTimeoutMs(timeoutMs, configTICK_RATE_HZ), i2c_master_receive, i2c_master_transmit_receive), txLength, rxLength, false);
 }
 TransportResult probeI2c(uint8_t address, uint32_t timeoutMs, void*) {
   if (!app.ready || !app.bus || address < 0x08 || address > 0x77 || !timeoutMs || timeoutMs > INT_MAX)
     return TransportResult::Error(TransportCode::IO_ERROR, ESP_ERR_INVALID_ARG, WriteCommit::NOT_APPLICABLE);
-  const esp_err_t result = i2c_master_probe(app.bus, address, static_cast<int>(timeoutMs));
+  const esp_err_t result = i2c_master_probe(app.bus, address, eeprom24cxx_cli::idfTimeoutMs(timeoutMs, configTICK_RATE_HZ));
   app.stats.record(result == ESP_OK, eeprom24cxx_cli::BusTransferKind::PROBE);
   return resultMapper.probe(result);
 }

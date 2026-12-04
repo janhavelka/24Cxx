@@ -158,11 +158,12 @@ zero restores the preset. The maximum explicit value is 1000 ms. These staged
 settings take effect at the next successful bind/begin and cannot change while
 a scratch backup needs restoration.
 
-`timeout` bounds each physical adapter call. On ESP32 both examples hand it to
-ESP-IDF's tick-based I2C timeout, so it must cover the longest transaction plus
-one RTOS tick: 1 ms in the Arduino build, 10 ms in the native IDF example. On
-hardware at 1 MHz, `timeout 1` failed intermittently. The default 50 ms covers
-both. `deadline <ms>` instead bounds an
+`timeout` bounds each physical adapter call. On ESP32 both examples round it
+up to whole RTOS ticks (`common/RtosTimeout.h`), because ESP-IDF counts ticks
+and would otherwise expire early. Each ESP-IDF wait may then last up to two
+ticks longer than requested: 1 ms ticks in the Arduino build, 10 ms in the
+native IDF example. One call can contain several such waits.
+`deadline <ms>` instead bounds an
 entire asynchronous CLI command, including all buffers, scratch stages and
 automatic restoration. It defaults to zero (disabled), accepts values below
 2^31 ms, requires a clock when enabled, and can change only while idle. Expiry

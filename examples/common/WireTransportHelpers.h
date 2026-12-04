@@ -5,6 +5,7 @@
 // its documented generic Wire error comments are not evidence of NACK phase.
 #include <cstddef>
 #include <cstdint>
+#include "RtosTimeout.h"
 #include "TransportDiagnostics.h"
 
 namespace eeprom24cxx_cli {
@@ -41,13 +42,16 @@ WireDiscardResult discardWireTx(WireType& wire, uint8_t address, size_t buffered
 // callbacks exercised by firmware can be fault-tested on the host. The owner
 // must reserve this controller for the entire callback: Wire mutex acquisition
 // is not bounded by setTimeOut(). Requires Arduino-ESP32 >=3.3.11 for null-buffer
-// cleanup; never resize or end Wire while this adapter is ready.
+// cleanup; never resize or end Wire while this adapter is ready. Pass the RTOS
+// tick rate (configTICK_RATE_HZ): Wire hands its timeout to ESP-IDF, which counts
+// whole ticks, so each requested timeout is rounded up with rtosTimeoutMs().
 template <class WireType>
 class WireTransport {
  public:
   static constexpr size_t MAX_BYTES = 32;
-  explicit WireTransport(WireType& wire, void (*record)(bool, BusTransferKind) = nullptr)
-      : _wire(wire), _record(record) {}
+  WireTransport(WireType& wire, uint32_t tickRateHz,
+                void (*record)(bool, BusTransferKind) = nullptr)
+      : _wire(wire), _record(record), _tickRateHz(tickRateHz) {}
   void setReady(bool ready) { _ready = ready; }
   bool ready() const { return _ready; }
 
@@ -57,7 +61,7 @@ class WireTransport {
     if (!_ready || !memoryAddress(address) || !data || !length ||
         length > MAX_BYTES || !validTimeout(timeoutMs))
       return TransportResult::Error(TransportCode::IO_ERROR, -1, WriteCommit::NOT_COMMITTED);
-    Timeout timeout(_wire, static_cast<uint16_t>(timeoutMs));
+    Timeout timeout(_wire, platformTimeout(timeoutMs));
     _wire.beginTransmission(address);
     const size_t buffered = _wire.write(data, length);
     if (buffered != length) {
@@ -73,7 +77,7 @@ class WireTransport {
     if (!_ready || !memoryAddress(address) || (txLength && !tx) || txLength > 2 ||
         !rx || !rxLength || rxLength > MAX_BYTES || !validTimeout(timeoutMs))
       return TransportResult::Error(TransportCode::IO_ERROR, -1, WriteCommit::NOT_APPLICABLE);
-    Timeout timeout(_wire, static_cast<uint16_t>(timeoutMs));
+    Timeout timeout(_wire, platformTimeout(timeoutMs));
     if (txLength) {
       _wire.beginTransmission(address);
       const size_t buffered = _wire.write(tx, txLength);
@@ -111,7 +115,7 @@ class WireTransport {
     using namespace EEPROM24Cxx;
     if (!_ready || address < 0x08 || address > 0x77 || !validTimeout(timeoutMs))
       return TransportResult::Error(TransportCode::IO_ERROR, -1, WriteCommit::NOT_APPLICABLE);
-    Timeout timeout(_wire, static_cast<uint16_t>(timeoutMs));
+    Timeout timeout(_wire, platformTimeout(timeoutMs));
     _wire.beginTransmission(address);
     return finish(wireResult(_wire.endTransmission(true), 0, 0, true), BusTransferKind::PROBE);
   }
@@ -130,6 +134,9 @@ class WireTransport {
     uint16_t _previous;
   };
   static bool validTimeout(uint32_t value) { return value > 0 && value <= UINT16_MAX; }
+  uint16_t platformTimeout(uint32_t requestedMs) const {
+    return static_cast<uint16_t>(rtosTimeoutMs(requestedMs, _tickRateHz, UINT16_MAX));
+  }
   static bool memoryAddress(uint8_t value) { return value >= 0x50 && value <= 0x57; }
   EEPROM24Cxx::TransportResult finish(EEPROM24Cxx::TransportResult result, BusTransferKind kind) {
     if (_record) _record(result.ok(), kind);
@@ -142,6 +149,7 @@ class WireTransport {
   }
   WireType& _wire;
   void (*_record)(bool, BusTransferKind);
+  uint32_t _tickRateHz;
   bool _ready = false;
 };
 } // namespace eeprom24cxx_cli

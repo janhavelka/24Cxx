@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- Round ESP32 example I2C timeouts up to whole RTOS ticks (`RtosTimeout.h`), so
+  ESP-IDF never gives up before the requested time. Before this, `timeout 1`
+  failed intermittently on the Arduino build, and in the native IDF example
+  (100 Hz tick) values below 10 ms became zero ticks. `WireTransport` now takes
+  the tick rate. Each ESP-IDF wait can last up to two ticks longer than
+  requested, and the native IDF cap now prevents `pdMS_TO_TICKS` overflow.
+- Route ROM printf output to UART0 in the ESP32-S3 Arduino example, so Arduino
+  core logs no longer interleave with CLI output on the USB Serial/JTAG console.
+  Those diagnostics now need a USB-serial adapter on GPIO43.
 - Reject duplicate HIL evidence fields and inconsistent write-commit, byte-count
   or stage records; recheck saved preimages before programming and soaking.
 - Checkpoint each finite HIL step before sending commands, and prevent report
