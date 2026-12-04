@@ -134,3 +134,8 @@ See [source provenance](docs/provenance.md) and the
 
 [Validation results](docs/validation.md) distinguish host tests and firmware
 builds from [physical hardware validation](docs/hardware-validation.md).
+The [first bench run](docs/validation.md#physical-bench-validation-2026-12-04)
+passed on a ZD24C02B-MAGMT with the ESP32-S3 Arduino example. It ran the
+qualification campaign at 100 kHz to 1 MHz, then the fault procedures and a
+one-hour mixed write/read soak at 1 MHz. WP, electrical timing, power-cut and
+retention remain untested.

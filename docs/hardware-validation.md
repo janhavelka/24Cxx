@@ -1,8 +1,11 @@
 # Hardware validation
 
-No board has been flashed and no physical EEPROM result is claimed. Host tests
-use a modeled EEPROM and cannot establish voltage margins, real write timing,
-WP behavior, endurance or recovery after power interruption.
+The first physical result is recorded in
+[validation results](validation.md#physical-bench-validation-2026-12-04): a
+ZD24C02B-MAGMT on an ESP32-S3 board with the Arduino example, at 100 kHz to
+1 MHz, including a one-hour mixed soak. It is serial evidence only. Neither that
+run nor the host tests, which use a modeled EEPROM, establish voltage margins,
+real write timing, WP behavior, endurance or recovery after power interruption.
 
 ## Serial qualification runner
 
@@ -237,6 +240,57 @@ cannot shorten the geometry's required wait. GPIO pins and bus frequency are
 application configuration; `bus` reports them without reconfiguring the shared
 controller. Repeat a campaign after each intentional clock/adapter change.
 
+## Bus clock, timeout and board notes
+
+The bus clock is a build-time setting, `EEPROM24CXX_I2C_FREQUENCY_HZ` (default
+100 kHz). Arduino-ESP32 Wire limits requests to 1 MHz. The ZD24C02B supports
+1 MHz from 2.5 V and 400 kHz from 1.7 V. On a shared bus, every attached device
+must also be rated for the chosen clock. For example, the TMP117 on the
+2026-12-04 bench board is rated to 400 kHz. To build a clock variant without
+editing files, use a separate build directory and a source-only define:
+
+```powershell
+$env:PLATFORMIO_BUILD_DIR = "$PWD\build-freq-1m"
+$env:PLATFORMIO_BUILD_SRC_FLAGS = "-DEEPROM24CXX_I2C_FREQUENCY_HZ=1000000"
+.\scripts\pio.cmd run -e esp32s3dev
+```
+
+Each PlatformIO build currently recompiles the whole Arduino framework because
+the build-time metadata defines change on every run. Expect several minutes per
+build, including `-t upload` right after a build.
+
+Both examples pass `timeout` to ESP-IDF's I2C driver, which counts in whole
+RTOS ticks. Choose a value that covers the longest transaction plus one tick:
+
+- The Arduino build ticks at 1 kHz. At 1 MHz on the 2026-12-04 bench,
+  `timeout 1` failed 13 of 30 selftests, while 2 ms and above were reliable.
+  At 100 kHz a 32-byte chunk alone takes about 3.2 ms.
+- The native IDF example ticks at 100 Hz, so values below 10 ms round to zero
+  ticks.
+
+The default 50 ms covers both builds.
+
+On the ESP32-S3 Arduino example, Arduino core error logs can appear inside CLI
+output on the USB Serial/JTAG console. Treat such lines as diagnostics, not CLI
+results.
+
+On Arduino-ESP32 3.3.11, a read from an absent address fails as I2C_ERROR, not
+I2C_NACK_ADDR: the read path returns `ESP_ERR_INVALID_STATE` for both a NACK and
+a timeout. Probes and `begin` keep the NACK classification.
+
+If a board stays silent after flashing, reset it with the port open and read the
+ROM banner. `boot:0x0 (DOWNLOAD(USB/UART0))` after
+`rst:0x15 (USB_UART_CHIP_RESET)` means the USB reset started the ROM download
+mode. Normally that happens only when the host asserts DTR. On the 2026-12-04
+bench board it happened on every USB reset, and the cause was not isolated: it
+may be the board's GPIO0 circuit or the host's control-line handling. Starting
+the firmware with `--after watchdog_reset` worked. That option is listed from
+esptool 4.9.0; PlatformIO's bundled 4.8.9 already has it. For example:
+
+```powershell
+python -m esptool --chip esp32s3 --port COM5 --after watchdog_reset write_flash 0x0 .pio/build/esp32s3dev/firmware.factory.bin
+```
+
 ## Bench coverage
 
 1. Confirm ZD24C02B-MAGMT marking/package, A0/A1/A2 straps, WP state and supply.
@@ -280,6 +334,22 @@ controller. Repeat a campaign after each intentional clock/adapter change.
     and stuck buses. Capture up to nine recovery clocks, SDA high with SCL high,
     START and the final STOP. Verify bounded failure, pointer invalidation and
     the post-STOP wait before subsequent I2C access on both frameworks.
+
+The 2026-12-04 run was serial-only and covered these items:
+
+- **Item 10:** fully, except interrupting a restoration (interrupted
+  programming and `restore confirm` were covered).
+- **Without captures or extra fixtures:**
+  - item 2, without an independent programmer dump;
+  - item 3's full read and item 4's page-boundary and neighbour checks, without bus captures;
+  - item 9's current read and Zetta wrap, without a capture or a page-write pointer test;
+  - item 11 with WP low only.
+- **Only in part:** item 7 (an absent-address NACK and a cancel after a page
+  write) and item 12 (`iface_reset` on an idle bus).
+
+Items 1, 5, 6 and 8 remain open, as do the captures and WP parts of the items
+above. For item 1, the marking, supply and WP level were not inspected; WP was
+only inferred from the successful writes.
 
 Any power-loss, long-term retention or endurance qualification requires its own
 controlled test and evidence; a successful readback is not that qualification.

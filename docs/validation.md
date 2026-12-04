@@ -1,5 +1,174 @@
 # Validation results
 
+## Physical bench validation: 2026-12-04
+
+First run of the shared CLI against a fitted ZD24C02B-MAGMT. Every result below
+is serial evidence from the Arduino S3 example. No oscilloscope or logic analyzer
+was attached, so bus timing, SCL rate and electrical margins are not measured.
+
+| Item | Recorded value |
+| --- | --- |
+| Board | ESP32-S3 (QFN56, revision v0.2, 4 MB flash, 2 MB PSRAM) head board; native USB Serial/JTAG console |
+| EEPROM | ZD24C02B-MAGMT per the board schematic (marking not inspected); A2 high, A1/A0 low, so base address 0x54. WP not measured; writes were accepted and verified, so it did not block them |
+| Supply | 3.3 V nominal, not measured |
+| Bus | SDA GPIO8, SCL GPIO9; pull-ups not inspected. Shared with five other devices that ACK at 0x2A, 0x3C, 0x4B (a TMP117 per the schematic), 0x50 and 0x51 |
+| Firmware | `esp32s3dev` Arduino-ESP32 3.3.11 example from commit 139e76c: the default 100 kHz build, plus 400 kHz, 800 kHz and 1 MHz builds through `EEPROM24CXX_I2C_FREQUENCY_HZ` |
+
+Identification: `discover` found ACKs at 0x50, 0x51 and 0x54. Only 0x54 matches
+the EEPROM's straps. 0x51 returned changing BCD time registers (a real-time clock)
+and 0x50 is a different device, so an ACK in 0x50..0x57 alone did not identify
+the EEPROM. The blank array read 0xFF (CRC32 0xFEA8A821). After testing it was
+refilled with 0xFF, and a verified fill plus a selftest CRC of 0xFEA8A821
+confirmed that state.
+
+### Clock sweep
+
+At each clock, `tools/hil_runner.py --include-guards --allow-write` with the
+whole array (0..255) as the scratch window passed 81 of 81 steps and finalized
+(3 scratch rounds at 100 kHz, 10 at the other clocks). An additional host
+benchmark (27 checks) also passed at every clock:
+
+- three full-bus scans with the same six ACKs and no transport errors;
+- 20 full reads, three selftests and 2000 paired-read stress rounds;
+- a current-address read after a seed (the data there was uniform, so it did
+  not prove the pointer position), and the exact 0xFF to 0x00 wrap with distinct
+  end bytes;
+- five full-array verified fills;
+- a 32-byte verified write across five pages, with neighbouring bytes checked;
+- an equal `uverify` (0 page writes) and a one-chunk change (1 page write);
+- `rw_suite`, `xfer_demo`, `stress_mix`, `randbench` and `typed_demo`, each
+  followed by an independent full read confirming restoration.
+
+| Clock | 256-byte read | Selftest | 256-byte `fillverify` | 2000 stress rounds | `rw_suite` primary |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 kHz | 34 ms | 32 ms | 159 ms | 11 998 ms | 973 ms |
+| 400 kHz | 17 ms | 16 ms | 112 ms | 7 998 ms | 614 ms |
+| 800 kHz | 16 ms | 15 ms | 111 ms | 6 000 ms | 611 ms |
+| 1 MHz | 11 ms | 12 ms | 105 ms | 5 999 ms | 555 ms |
+
+Times are the firmware's `elapsed-ms` (1 ms resolution). They include the example
+loop's one-transaction-per-tick scheduling, so they are not bus measurements. At
+800 kHz, reads and fills timed close to 400 kHz while the stress run matched
+1 MHz; the actual SCL rate was not measured. A full-array fill took 32 page
+writes with 31 or 32 busy-poll NACKs in total, so the programming time stayed
+well below the 5 ms preset.
+
+### Procedures at 1 MHz
+
+The [manual procedures](hardware-validation.md#manual-scheduler-and-fault-procedures)
+were run on 64-byte and whole-array windows, with a host copy of the array
+checked after each procedure. The procedure script recorded 68 checks. 65
+passed; the other three are explained below: two were wrong expectations in the
+script and one is a real limit.
+
+- **Admission and stepping:** an admitted read issued no transfer, a zero-budget
+  step issued none, and each positive step issued exactly one until completion.
+  The final session ID matched admission and the read SUCCEEDED. The script
+  looked for a different result word and recorded this as a failure.
+- **Cancel during programming:** after the first page write of `rw_suite`,
+  `job cancel` stopped further programming. The backup was retained, other
+  writes were refused, and `restore confirm` returned the exact original array.
+- **Deadlines:** `deadline 1` ended a read as TIMED_OUT. `job timeout` during
+  scratch programming retained the backup, and restoration was verified.
+- **Timed fallback and limits:** with `ackpoll 0`, `limits 4 3` and
+  `writecycle 10`, a 64-byte verified fill used 24 writes of at most three data
+  bytes and no probes. The total time was at least 24 × 10 ms; individual waits
+  were not measured. `writecycle 3` was rejected.
+- **Equal update:** an unverified `update` with identical bytes issued no write.
+- **Command coverage:** `writebyte`, `write`, `fill`, `readbyte`, `text`,
+  `strings`, `verify` (match and mismatch), `crc` and `watch` matched the host
+  copy, and `page` reported the expected boundaries for 0x07 and 0xFF. `wp`
+  reported UNSUPPORTED because no WP GPIO is configured.
+- **Stop:** `stop` ended a 10 000-round stress after 205 rounds, with no later
+  transfers.
+- **Recovery:** `recover` (a presence check) left the pointer marked as known
+  and the next `current` succeeded. The script expected invalidation and recorded
+  a failure. The data around the pointer was uniform, so that read did not
+  confirm the position. `iface_reset` on the idle bus invalidated the pointer;
+  contents and all six bus devices were intact afterwards.
+- **Absent target:** with `offline 3`, `begin` at 0x55 reported I2C_NACK_ADDR.
+  The following reads failed as I2C_ERROR (see observed limits) and health
+  reached OFFLINE. Rebinding 0x54 returned READY.
+- **Transaction timeout:** `timeout 1` failed a selftest; see observed limits.
+- **Generic profile:** model `24c02` at 0x54 produced the same selftest CRC and
+  a correct page-crossing verified write.
+
+### One-hour soak at 1 MHz
+
+A seeded random mix of `fillverify`, `wverify`, `write`, `uverify`, scratch
+suites, read stress, selftests and partial reads ran for 3601.6 s. After every
+programming step, a full 256-byte read matched the host copy, and every selftest
+CRC matched. Outcome: PASS.
+
+| Measure | Value |
+| --- | ---: |
+| Cycles / commands | 8556 / 14 966 |
+| Bytes programmed by direct commands | 125 841 |
+| Scratch-suite checks passed | 177 242 |
+| Stress rounds | 405 019 (12.96 MB) |
+| Bytes read in total, including verification reads | 14.6 MB |
+| Physical transfers (read / write / probe) | 1 755 508 (1 150 819 / 173 659 / 431 030) |
+| Driver-tracked failures | 0 (state READY) |
+| Transport NACKs | 255 275 = 254 003 busy polls + 1272 empty addresses in 12 scans |
+| Bus scans | 12, each with the same six ACKs and no errors |
+| Console | 0 dropped bytes; the since-boot write-timeout counter stayed at 1 (set before the soak). RX loss is not observable on the S3 backend |
+
+The soak's 173 659 page writes average about 5400 per 8-byte page (random
+placement, so some pages received more), roughly 0.5% of the rated
+1 000 000-cycle endurance.
+
+### Observed limits
+
+- **Very short transaction timeouts fail.** On the Arduino build (1 kHz RTOS
+  tick) at 1 MHz, `timeout 1` failed 13 of 30 selftests:
+  `i2c_master_transmit_receive` returned `ESP_ERR_INVALID_STATE`, the CLI
+  reported I2C_ERROR and health became DEGRADED. 2, 3 and 5 ms each passed
+  30 of 30 selftests and 1000 stress rounds.
+  - ESP-IDF converts the timeout to whole RTOS ticks, so it must cover the
+    longest transaction plus one tick. At 100 kHz a 32-byte chunk alone takes
+    about 3.2 ms.
+  - The native IDF example runs a 100 Hz tick, where anything below 10 ms rounds
+    to zero ticks. It was not tested on hardware.
+  - The default 50 ms covers both builds.
+- **Read NACKs surface as generic errors on Arduino.** For an absent address,
+  Arduino-ESP32 3.3.11's read path returned `ESP_ERR_INVALID_STATE`, the same
+  code as a timeout, so the CLI reported I2C_ERROR. Probes and `begin` kept
+  I2C_NACK_ADDR.
+- **Core logs on the S3 Arduino console.** Arduino core errors such as
+  `[E][esp32-hal-i2c-ng.c:372] ...` appeared in the middle of CLI output on the
+  USB Serial/JTAG console.
+- **USB resets started the ROM download mode.** On this board and host, every
+  USB Serial/JTAG chip reset printed
+  `rst:0x15 (USB_UART_CHIP_RESET),boot:0x0 (DOWNLOAD(USB/UART0))`. This covered
+  esptool, PlatformIO and direct RTS pulses with DTR deasserted. An RTC watchdog
+  reset (`--after watchdog_reset`) started the firmware. The cause was not
+  isolated: it may be the board's GPIO0 circuit or the host's control-line
+  handling.
+- **Shared-bus ratings.** The TMP117 at 0x4B is rated 1–400 kHz, so at 800 kHz
+  and 1 MHz the bus ran above its rating, and the scans addressed it. The 1 MHz
+  result applies to the EEPROM only.
+- **Full rebuilds.** An upload right after a completed build restarted a full
+  Arduino framework compile; a full build took about 10 minutes on this host.
+  The build script appends build-time metadata defines to the global build
+  environment.
+
+Not covered: WP behavior, interrupting a restoration, electrical timing and
+margins, power-cut, retention, endurance qualification, USB disconnect,
+stuck-bus recovery, ESP32-S2, the native ESP-IDF example on hardware and other
+address straps.
+
+The benchmark, procedure, timeout and soak drivers were ad-hoc host scripts
+that issued only documented CLI commands. The scripts, their logs and the runner
+reports are local ignored artifacts under `build-hil/`; the soak kept aggregate
+results and events, not a full transcript. Clock variants were built without
+editing files:
+
+```powershell
+$env:PLATFORMIO_BUILD_DIR = "$PWD\build-freq-1m"
+$env:PLATFORMIO_BUILD_SRC_FLAGS = "-DEEPROM24CXX_I2C_FREQUENCY_HZ=1000000"
+.\scripts\pio.cmd run -e esp32s3dev
+```
+
 ## Python HIL re-audit: 2026-10-11
 
 The [Python sibling review](library-comparison.md#python-hil-re-audit-2026-10-11)

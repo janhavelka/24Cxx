@@ -146,6 +146,9 @@ I2C slave address and pointer bytes. Profile lists include every legal base addr
 
 `bus` shows the application's configured SDA, SCL, frequency and WP pin without
 touching I2C. These are configured values, not measured electrical properties.
+The clock is a build setting (`EEPROM24CXX_I2C_FREQUENCY_HZ`, default 100 kHz).
+Arduino Wire limits it to 1 MHz. See
+[bus clock, timeout and board notes](../docs/hardware-validation.md#bus-clock-timeout-and-board-notes).
 While ended, `limits <tx> <rx>` can reduce transfer sizes up to the original
 adapter limits; TX includes the address-pointer bytes. `ackpoll 0` selects the
 conservative timed write wait, and `ackpoll 1` re-enables the supplied probe
@@ -155,7 +158,11 @@ zero restores the preset. The maximum explicit value is 1000 ms. These staged
 settings take effect at the next successful bind/begin and cannot change while
 a scratch backup needs restoration.
 
-`timeout` bounds each physical adapter call. `deadline <ms>` instead bounds an
+`timeout` bounds each physical adapter call. On ESP32 both examples hand it to
+ESP-IDF's tick-based I2C timeout, so it must cover the longest transaction plus
+one RTOS tick: 1 ms in the Arduino build, 10 ms in the native IDF example. On
+hardware at 1 MHz, `timeout 1` failed intermittently. The default 50 ms covers
+both. `deadline <ms>` instead bounds an
 entire asynchronous CLI command, including all buffers, scratch stages and
 automatic restoration. It defaults to zero (disabled), accepts values below
 2^31 ms, requires a clock when enabled, and can change only while idle. Expiry

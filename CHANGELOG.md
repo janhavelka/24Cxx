@@ -53,6 +53,19 @@
 
 ### Added
 
+- Record the first physical bench validation: a ZD24C02B-MAGMT on ESP32-S3 with
+  the Arduino example. It covers whole-array scratch campaigns at 100 kHz to
+  1 MHz, then the fault procedures and a one-hour mixed write/read soak at
+  1 MHz. Document what it found:
+  - transaction timeouts must cover one RTOS tick (1 ms with Arduino, 10 ms in
+    the native IDF example);
+  - Arduino reports read NACKs as generic I2C errors;
+  - Arduino core logs can appear on the S3 CLI console;
+  - USB resets left this board in download mode;
+  - every build recompiles the framework.
+
+  Also document how to build clock variants and that every device on a shared
+  bus must be rated for the chosen clock.
 - Python HIL firmware expectations, read-only rejection matrix, optional heap
   limits and physical-write counter checks; grouped host help and progress.
 - JSON/Markdown qualification reports with host provenance, explicit omitted
