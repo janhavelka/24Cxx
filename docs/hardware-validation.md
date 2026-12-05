@@ -316,8 +316,8 @@ runs these flows. That is not hardware evidence.
 The bus clock is a build-time setting, `EEPROM24CXX_I2C_FREQUENCY_HZ` (default
 100 kHz). Arduino-ESP32 Wire limits requests to 1 MHz. The ZD24C02B supports
 1 MHz from 2.5 V and 400 kHz from 1.7 V. On a shared bus, every attached device
-must also be rated for the chosen clock. For example, the TMP117 on the
-2026-12-04 bench board is rated to 400 kHz. To build a clock variant without
+must also be rated for the chosen clock. For example, the TMP112A on the
+2026-12-04 bench board is rated to 400 kHz without high-speed mode entry. To build a clock variant without
 editing files, use a separate build directory and a source-only define:
 
 ```powershell

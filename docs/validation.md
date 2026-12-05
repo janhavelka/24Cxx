@@ -106,7 +106,7 @@ was attached, so bus timing, SCL rate and electrical margins are not measured.
 | Board | ESP32-S3 (QFN56, revision v0.2, 4 MB flash, 2 MB PSRAM) head board; native USB Serial/JTAG console |
 | EEPROM | ZD24C02B-MAGMT per the board schematic (marking not inspected); A2 high, A1/A0 low, so base address 0x54. WP not measured; writes were accepted and verified, so it did not block them |
 | Supply | 3.3 V, confirmed by the operator; the Likal_coils schematic feeds EEPROM VCC (and A2) from the switched +3V3_HEAD_SW rail. Not measured on the bench |
-| Bus | SDA GPIO8, SCL GPIO9; pull-ups not inspected. Shared with five other devices that ACK at 0x2A, 0x3C, 0x4B (a TMP117 per the schematic), 0x50 and 0x51 |
+| Bus | SDA GPIO8, SCL GPIO9; pull-ups not inspected. Shared with five other devices that ACK at 0x2A, 0x3C, 0x4B (a TMP112A per the schematic), 0x50 and 0x51 |
 | Firmware | `esp32s3dev` Arduino-ESP32 3.3.11 example from commit 139e76c: the default 100 kHz build, plus 400 kHz, 800 kHz and 1 MHz builds through `EEPROM24CXX_I2C_FREQUENCY_HZ` |
 
 Identification: `discover` found ACKs at 0x50, 0x51 and 0x54. Only 0x54 matches
@@ -239,8 +239,10 @@ placement, so some pages received more), roughly 0.5% of the rated
   reset (`--after watchdog_reset`) started the firmware. The cause was not
   isolated: it may be the board's GPIO0 circuit or the host's control-line
   handling.
-- **Shared-bus ratings.** The TMP117 at 0x4B is rated 1–400 kHz, so at 800 kHz
-  and 1 MHz the bus ran above its rating, and the scans addressed it. The 1 MHz
+- **Shared-bus ratings.** The TMP112A at 0x4B is rated to 400 kHz unless the
+  controller first sends the high-speed master code, which the examples do not.
+  At 800 kHz and 1 MHz the bus therefore ran above its rating, and the scans
+  addressed it. The 1 MHz
   result applies to the EEPROM only.
 - **Full rebuilds.** An upload right after a completed build restarted a full
   Arduino framework compile; a full build took about 10 minutes on this host.
