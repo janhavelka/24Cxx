@@ -440,6 +440,16 @@ The 2026-12-04 run was serial-only and covered these items:
 - **Only in part:** item 7 (an absent-address NACK and a cancel after a page
   write) and item 12 (`iface_reset` on an idle bus).
 
+The 2026-12-05 run added, still serial-only:
+
+- **Item 2:** the native ESP-IDF example on the same board (bench, procedures
+  and timeout sweep).
+- **Item 9:** the page-write pointer: the next current read follows the last
+  byte written, rolls to the start of the page after its last byte, and follows
+  the last of the driver's split page writes.
+- **Item 10:** an interrupted restoration, then `restore confirm`, so item 10
+  is now covered fully.
+
 Items 1, 5, 6 and 8 remain open, as do the captures and WP parts of the items
 above. For item 1, the operator confirmed the 3.3 V supply, which matches the
 board schematic. The chip marking and WP level were not inspected; WP was only

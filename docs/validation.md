@@ -1,5 +1,100 @@
 # Validation results
 
+## Physical bench validation: 2026-12-05
+
+Second session on the 2026-12-04 board and chip (same supply, bus and six ACKs).
+It used the `tools/hil_bench.py` modes, so each step below is a recorded run
+with a `report.json` under the ignored `build-hil/` folder. Evidence is serial
+only; nothing was captured on the bus.
+
+| Item | Recorded value |
+| --- | --- |
+| Arduino firmware | `esp32s3dev`, Arduino-ESP32 3.3.11, 400 kHz build. Commit 0994280 for `bench` and `procedures`; 0994280 plus the `g_usb_print` change (committed as 8301361) for the timeout sweep and manual checks; 4a333ff for the soaks |
+| Native IDF firmware | `examples/esp_idf/basic` at commit 8301361, ESP-IDF 5.5.5, ESP32-S3, default 100 kHz. The native build reports its commit as `unknown`; the commit is the host checkout's |
+| Scratch window | the whole array (0..255); each completed run restored and compared it with `array-before.bin` |
+
+### Bench, procedures and timeouts
+
+| Run | Arduino, 400 kHz | Native IDF, 100 kHz |
+| --- | --- | --- |
+| `bench`, read-only | 31 of 31 PASS, programming skipped | not run |
+| `bench` with writes | 48 of 48 PASS | 48 of 48 PASS |
+| `procedures` | 70 of 70 PASS | 70 of 70 PASS |
+| `timeouts` | 1, 2, 3 and 5 ms: 30 of 30 selftests and a read stress each, health READY, 0 core logs on USB | 1, 2, 3, 5 and 10 ms: the same |
+
+| Measure | Arduino, 400 kHz | Native IDF, 100 kHz |
+| --- | ---: | ---: |
+| 256-byte read | 17 ms | 36 ms |
+| Selftest | 15–16 ms | 33 ms |
+| 256-byte `fillverify` | 112 ms, 32 busy polls | 672 ms, 0 busy polls |
+| 2000 stress rounds | 7 998 ms | 39 992 ms |
+| `rw_suite` primary | 613 ms | 3 592 ms |
+
+The Arduino figures match the 2026-12-04 run at 400 kHz. The native example
+runs a 100 Hz RTOS tick and issues one transaction per tick, so its times are
+tick-bound: a stress round takes two ticks, and the first ready poll after a
+page write comes after the 5 ms write cycle has ended, hence no busy polls.
+
+The timeout sweep confirms the rounding fix on both builds; it ran at 400 kHz
+and 100 kHz, not the 1 MHz where `timeout 1` failed on 2026-12-04.
+
+### Interrupted restoration and page-write pointer
+
+An ad-hoc script on the Arduino build covered two items the tools do not:
+
+- **Interrupted restoration** (twice): with `job auto 0`, `rw_suite 0x40 64
+  confirm` was stepped until its restoration had issued a page write, then
+  cancelled. The suite ended CANCELLED, the backup stayed retained with
+  restore-required, no programming followed, other writes were refused with
+  BUSY, and `restore confirm` returned the original bytes. The whole array then
+  matched the pre-test read.
+- **Page-write pointer:** with a distinct pattern in 0x00..0x3F, each `write`
+  was followed by `current 2`. The bytes read back show where the chip's pointer
+  was:
+  - 3 bytes at 0x10: the read continued at 0x13, the byte after the last one
+    written;
+  - 3 bytes at 0x1D, ending on the page's last byte: it continued at 0x18, the
+    start of the same page, not 0x20;
+  - 8 bytes at 0x22, which the driver splits at 0x28: it continued at 0x2A,
+    after the second page write. The script had expected 0x22 and recorded a
+    failure; 0x2A is the datasheet behaviour applied to the second write.
+
+  The driver's tracked pointer matched the chip in all three cases.
+
+### Eight-hour soak at 400 kHz, first attempt
+
+The `soak` mode (seeded random mix of fills, writes, updates, scratch suites,
+stress, selftests and partial reads, with a full read after every programming
+step) stopped after 25 702 s (7 h 8 min) of the requested 8 h. Outcome: FAIL.
+No EEPROM check failed. One CLI transfer record reached the host with 64 bytes
+missing from the middle of the line, and the runner rejects incomplete
+evidence:
+
+```text
+Transfer: kind=READ state=SUCCEEDEDommit=NOT_APPLICABLE last-chunk-commit=NOT_APPLICABLE status=OK detail=0 request-id=2153426495
+```
+
+The missing text (` address=... verified=0 c`) is exactly 64 bytes, one USB
+full-speed packet. The firmware's console counters showed `tx-dropped=0`, and
+the ESP-IDF USB Serial/JTAG driver accepts each write whole, so the bytes were
+lost after the driver took them: between its buffer and the S3's USB FIFO, on
+the bus or in the Windows serial driver. It was not narrowed further. The rest of that command, a
+`randbench` of 381 checks, reported SUCCESS with no failures.
+
+| Measure | Value |
+| --- | ---: |
+| Cycles | 51 393 |
+| Bytes programmed by direct commands | 762 098 |
+| Scratch-suite checks passed | 1 112 945 |
+| Stress rounds | 2 382 920 |
+| Bytes read in total | 87.5 MB |
+| Physical transfers to the last checkpoint (read / write / probe) | 10 187 901 (6 876 495 / 1 093 240 / 2 218 166) |
+| Checkpoints | 86, each with the same six ACKs and no new driver-tracked failures |
+| Console | 424 MB sent, 0 dropped by the firmware; the since-boot write-timeout counter stayed at 1 (set before the soak) |
+
+The run did not restore the array after the failure, by design. It was restored
+afterwards from `array-before.bin` with `uverify` and read back equal.
+
 ## Physical bench validation: 2026-12-04
 
 First run of the shared CLI against a fitted ZD24C02B-MAGMT. Every result below
