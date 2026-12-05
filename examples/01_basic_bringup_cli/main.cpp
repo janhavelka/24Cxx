@@ -24,6 +24,7 @@
 #include <esp_rom_sys.h>
 #include <esp_rom_uart.h>
 #include <hal/usb_serial_jtag_ll.h>
+extern "C" bool g_usb_print;
 #elif CONFIG_IDF_TARGET_ESP32S2
 #include <USB.h>
 #include <tusb.h>
@@ -48,12 +49,16 @@ bool initializeConsole() {
   console.stats().baud = board::SERIAL_BAUD;
 #if CONFIG_IDF_TARGET_ESP32S3
   console.stats().backend = "usb-serial-jtag";
-  // Arduino core logs (log_e and friends) print through the ROM printf output
-  // channels, which also reached this USB Serial/JTAG port mid-line. Route ROM
-  // printf to UART0 (GPIO43) only. Panic output keeps its own USB path. ESP_LOG
-  // and stdout still use the SDK console; Arduino already silences i2c.master.
+  // Arduino core logs (log_e and friends) print through ROM ets_printf, which
+  // reached this USB Serial/JTAG port mid-line. Route ROM printf to UART0
+  // (GPIO43) only: channel 1 to the ROM console, no channel 2, and clear the
+  // S3 ROM flag that also copies ROM output to USB (ESP-IDF sets it during
+  // startup; clearing the channels alone was not enough on the bench). Panic
+  // output keeps its own USB path. ESP_LOG and stdout still use the SDK console;
+  // Arduino already silences i2c.master.
   esp_rom_install_channel_putc(1, esp_rom_output_putc);
   esp_rom_install_channel_putc(2, nullptr);
+  g_usb_print = false;
   usb_serial_jtag_driver_config_t config{};
   config.tx_buffer_size = 1024;
   config.rx_buffer_size = 1024;

@@ -344,16 +344,21 @@ Each wait can last up to two ticks longer: 51 ms for the default 50 ms at
 1 kHz, and 60 ms at 100 Hz. ESP-IDF applies the timeout to every wait inside
 one call (bus lock, each chunk, completion), so a whole call could already run
 past it. The timeout must still cover the transaction itself; at 100 kHz a
-32-byte chunk takes about 3.2 ms on the wire. The rounding has not yet been
-re-verified on hardware.
+32-byte chunk takes about 3.2 ms on the wire. On the 2026-12-05 bench (Arduino
+S3, 400 kHz), `timeout 1`, 2, 3 and 5 each passed 30 of 30 selftests and a read
+stress.
 
 The ESP32-S3 Arduino example now sends ROM printf output to UART0 (GPIO43)
 only, so Arduino core logs no longer interleave with CLI output on the USB
-Serial/JTAG console. The same applies to early SDK logs and task-watchdog and
+Serial/JTAG console. It installs the ROM console as print channel 1, removes
+channel 2 and clears the S3 ROM `g_usb_print` flag, which ESP-IDF sets during
+startup and which makes the ROM copy its output to USB. Removing the channels
+alone was not enough: on the 2026-12-05 bench the absent-address test still
+printed `[E][esp32-hal-i2c-ng.c:372]` lines on USB until the flag was cleared,
+and none after. The same routing applies to early SDK logs and task-watchdog and
 brownout messages: use a USB-serial adapter on GPIO43 to see them. Panic output
 still reaches USB. SDK `ESP_LOG` output still uses the SDK console and could
-still appear on USB; Arduino already silences `i2c.master`. This change is
-also not yet verified on hardware.
+still appear on USB; Arduino already silences `i2c.master`.
 
 On Arduino-ESP32 3.3.11, a read from an absent address fails as I2C_ERROR, not
 I2C_NACK_ADDR: the read path returns `ESP_ERR_INVALID_STATE` for both a NACK and

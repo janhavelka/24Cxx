@@ -12,7 +12,9 @@
   requested, and the native IDF cap now prevents `pdMS_TO_TICKS` overflow.
 - Route ROM printf output to UART0 in the ESP32-S3 Arduino example, so Arduino
   core logs no longer interleave with CLI output on the USB Serial/JTAG console.
-  Those diagnostics now need a USB-serial adapter on GPIO43.
+  Besides the ROM print channels, this clears the S3 ROM flag that copies ROM
+  output to USB; without it the logs still reached USB on the bench. Those
+  diagnostics now need a USB-serial adapter on GPIO43.
 - Stop recompiling the Arduino framework on every PlatformIO build.
   `generate_version.py` now also runs as a `post:` script and adds the build
   time and commit to project sources only (bench host: 155 s framework build,

@@ -153,8 +153,8 @@ placement, so some pages received more), roughly 0.5% of the rated
   environment.
 
 Follow-up: the examples now round I2C timeouts up to whole RTOS ticks, and the
-S3 Arduino example keeps core logs on UART0. Both changes are untested on
-hardware; see [bus clock, timeout and board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
+S3 Arduino example keeps core logs on UART0. The 2026-12-05 bench verified both
+on the Arduino S3 build; see [bus clock, timeout and board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
 The build metadata defines now reach only project sources, so repeat builds
 reuse the framework: on 2026-12-04 a framework rebuild took 155 s and the
 following S3 build 41 s, recompiling only the four project files.
