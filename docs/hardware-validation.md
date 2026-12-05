@@ -332,6 +332,13 @@ sources. The framework and libraries keep stable flags, so a repeat build
 recompiles only the project files. Changing the build directory or global
 `build_flags` still compiles the framework once for that directory.
 
+PlatformIO projects with different platform pins share one package folder, so
+building another project can replace the Arduino core package. When the
+installed core package has no `idf_component.yml`, pioarduino's component
+manager rewrites this repository's root `idf_component.yml` with sorted keys
+and leaves `idf_component.yml.orig`. If that happens, restore the file from Git
+and delete the `.orig`; `generate_version.py check` fails on the rewritten file.
+
 Both examples pass `timeout` to ESP-IDF's I2C driver, which counts in whole
 RTOS ticks and rounds down. A raw value could therefore expire early. On the
 2026-12-04 bench at 1 MHz, `timeout 1` failed 13 of 30 selftests on the Arduino

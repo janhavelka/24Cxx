@@ -350,6 +350,8 @@ def _usage() -> str:
 
 def main(args: List[str]) -> int:
     project_root = _find_project_root()
+    # Validate the declared public header before bump/set write library.json.
+    _resolve_namespace_dir(project_root)
 
     if not args:
         _sync_outputs(project_root, check_only=False, quiet=True)
