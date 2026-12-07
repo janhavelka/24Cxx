@@ -12,6 +12,12 @@ jobs:
       - run: ctest --test-dir build --output-on-failure
       - run: python3 tools/check_contracts.py
       - run: python3 tools/check_reference_archive.py
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+      - run: sudo apt-get update && sudo apt-get install -y doxygen && doxygen --version
+      - run: mkdir -p build/doxygen && doxygen Doxyfile
   package:
     runs-on: ubuntu-24.04
     steps:

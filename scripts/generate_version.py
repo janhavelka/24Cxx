@@ -196,30 +196,37 @@ def _render_version_header(namespace: str, version: str) -> str:
 #include <stdint.h>
 
 #ifndef {prefix}_VERSION_STRING
+/// @brief Semantic version string generated from library.json.
 #define {prefix}_VERSION_STRING "{version}"
 #endif
 
 #ifndef {prefix}_BUILD_DATE
+/// @brief Build date (YYYY-MM-DD) injected by the PlatformIO build script, else "unknown".
 #define {prefix}_BUILD_DATE "unknown"
 #endif
 
 #ifndef {prefix}_BUILD_TIME
+/// @brief Build time (HH:MM:SS) injected by the PlatformIO build script, else "unknown".
 #define {prefix}_BUILD_TIME "unknown"
 #endif
 
 #ifndef {prefix}_BUILD_TIMESTAMP
+/// @brief Build date and time injected by the PlatformIO build script, else "unknown".
 #define {prefix}_BUILD_TIMESTAMP "unknown"
 #endif
 
 #ifndef {prefix}_GIT_COMMIT
+/// @brief Short Git commit injected by the PlatformIO build script, else "unknown".
 #define {prefix}_GIT_COMMIT "unknown"
 #endif
 
 #ifndef {prefix}_GIT_STATUS
+/// @brief Git working-tree status ("clean" or "dirty") injected by the build script, else "unknown".
 #define {prefix}_GIT_STATUS "unknown"
 #endif
 
 #ifndef {prefix}_VERSION_FULL
+/// @brief Version with Git commit, build timestamp and working-tree status.
 #define {prefix}_VERSION_FULL {prefix}_VERSION_STRING " (" {prefix}_GIT_COMMIT ", " {prefix}_BUILD_TIMESTAMP ", " {prefix}_GIT_STATUS ")"
 #endif
 

@@ -1,15 +1,20 @@
 // Copyright (c) 2026 THYMOS Solution s.r.o., Jan Havelka. SPDX-License-Identifier: MIT
+/// @file CommandTable.h
+/// @brief I2C address range and protocol limits.
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
-namespace EEPROM24Cxx { namespace cmd {
+namespace EEPROM24Cxx {
+/// @brief Protocol constants.
+///
 /// 24Cxx uses a control/slave address and memory pointer, not command registers.
-constexpr uint8_t DEFAULT_ADDRESS = 0x50;
-constexpr uint8_t MIN_ADDRESS = 0x50;
-constexpr uint8_t MAX_ADDRESS = 0x57;
-constexpr size_t MAX_WRITE_DATA_BYTES = 128;
-constexpr size_t MAX_READ_CHUNK = 128;
-constexpr uint32_t DEFAULT_WRITE_CYCLE_MS = 5;
-constexpr uint32_t TIMER_QUANTIZATION_MARGIN_MS = 1;
+namespace cmd {
+constexpr uint8_t DEFAULT_ADDRESS = 0x50; ///< 7-bit address with A2:A0 strapped low.
+constexpr uint8_t MIN_ADDRESS = 0x50; ///< Lowest accepted Config::i2cAddress.
+constexpr uint8_t MAX_ADDRESS = 0x57; ///< Highest accepted Config::i2cAddress.
+constexpr size_t MAX_WRITE_DATA_BYTES = 128; ///< Data bytes per write transaction, excluding the pointer.
+constexpr size_t MAX_READ_CHUNK = 128; ///< Data bytes per read transaction.
+constexpr uint32_t DEFAULT_WRITE_CYCLE_MS = 5; ///< Maximum tWR of the default Zetta part.
+constexpr uint32_t TIMER_QUANTIZATION_MARGIN_MS = 1; ///< Margin added to every timed tWR wait.
 }} // namespace EEPROM24Cxx::cmd
