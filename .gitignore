@@ -8,8 +8,7 @@ __pycache__/
 *.map
 sdkconfig
 sdkconfig.old
-sdkconfig.esp32s2
-sdkconfig.esp32s3
+sdkconfig.esp32*
 dependencies.lock
 managed_components/
 compile_commands.json

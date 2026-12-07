@@ -1,147 +1,297 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Document the whole public API for Doxygen and build it strictly: every
+  public type, member, enum value, function and parameter in
+  `include/EEPROM24Cxx/` is described, `Doxyfile` fails on any warning and
+  publishes the README, guides and validation records as pages, and a CI
+  `docs` job builds it. The generated `Version.h` macros are documented too.
+- Documentation cleanup against the code:
+  - `docs/integration.md` gains tables of every `Config` field with its default
+    and range, the status codes and the presets with their legal addresses.
+  - `examples/README.md` lists every CLI command, alias and data limit, the
+    build-time defines and flashing notes.
+  - `docs/validation.md` opens with a summary of what is validated on hardware
+    and what is still open; `docs/hardware-validation.md` has one coverage
+    table.
+  - Stale statements, numbers and links are corrected throughout.
+- Rewrite the 1.1.0 changelog entries for accuracy: fixes to features that
+  were new in 1.1.0 moved into the matching Added items, and missing
+  user-visible changes (example build requirements, CLI behavior changes, the
+  scan-during-write-cycle fix) are listed.
+
 ## EEPROM24Cxx 1.1.0 - 2026-12-07
 
 ### Fixed
 
-- Round ESP32 example I2C timeouts up to whole RTOS ticks (`RtosTimeout.h`), so
-  ESP-IDF never gives up before the requested time. Before this, `timeout 1`
-  failed intermittently on the Arduino build, and in the native IDF example
-  (100 Hz tick) values below 10 ms became zero ticks. `WireTransport` now takes
-  the tick rate. Each ESP-IDF wait can last up to two ticks longer than
-  requested, and the native IDF cap now prevents `pdMS_TO_TICKS` overflow.
+- A transport callback that returns an unknown `TransportCode` can no longer
+  claim `NOT_COMMITTED` and so skip the write-cycle wait after a write that may
+  have been accepted. Only recognized failure codes can prove that nothing was
+  written; unknown or malformed results count as `INDETERMINATE`, which keeps
+  the wait and the rule that a write is never replayed.
+- `TransferResult::writeStatus` reports `IN_PROGRESS` until the first write is
+  attempted (it reported `OK` before), and a `VERIFY_MISMATCH` status carries
+  the mismatch offset in its detail. `end()` now clears the selected geometry,
+  so an unbound `settingsSnapshot()` no longer mixes the previous chip's layout
+  with the default variant; a retained result and a pending write-cycle wait
+  still survive `end()`.
+- Round ESP32 example I2C timeouts up to whole RTOS ticks
+  (`examples/common/RtosTimeout.h`), so ESP-IDF never gives up before the
+  requested time. Before this, `timeout 1` failed 13 of 30 selftests at 1 MHz on
+  the Arduino build, and in the native IDF example (100 Hz tick) values below
+  10 ms became zero ticks. Each ESP-IDF wait can now last up to two ticks longer
+  than requested. The example `WireTransport` adapter takes the tick rate, and
+  the native IDF adapter caps the value so `pdMS_TO_TICKS` cannot overflow. On
+  the 2026-12-05 bench, `timeout` 1, 2, 3 and 5 ms each passed 30 of 30
+  selftests and a read stress on both examples (Arduino at 400 kHz, native IDF
+  at 100 kHz; the 1 MHz case was not rerun).
 - Route ROM printf output to UART0 in the ESP32-S3 Arduino example, so Arduino
   core logs no longer interleave with CLI output on the USB Serial/JTAG console.
-  Besides the ROM print channels, this clears the S3 ROM flag that copies ROM
-  output to USB; without it the logs still reached USB on the bench. Those
-  diagnostics now need a USB-serial adapter on GPIO43.
+  Besides the ROM print channels, this clears the S3 ROM flag (`g_usb_print`)
+  that copies ROM output to USB; without it the logs still reached USB on the
+  bench. Core logs and early boot, watchdog and brownout messages now need a
+  USB-serial adapter on GPIO43; panic output still reaches USB.
+- The example CLI refuses `scan` and `discover` while a cancelled write's
+  programming cycle is still pending. These scans bypassed the driver and could
+  probe the EEPROM in the middle of its write cycle.
+- Example consoles no longer block the loop that owns the EEPROM when the host
+  is slow or paused: output goes through a fixed 16 KiB queue with zero-wait
+  writes, input is polled in bounded steps, and a line damaged by detected
+  receive overflow is discarded instead of executed. The native IDF example no
+  longer reads input in a separate task.
+- Arduino example Wire adapter: it restores the previous Wire timeout after
+  every call, sets the 32-byte buffer size before enabling I2C, checks every
+  received byte, and disables itself after a buffer error until the application
+  reinitializes it. The native IDF example reports ordinary NACKs as
+  `NACK_UNSPECIFIED` instead of a generic I/O error, and its failed reads and
+  probes no longer carry write-effect uncertainty.
+- The CLI's direct `processCommand()` entry rejects control and non-ASCII
+  characters, as serial input already did. Calling `Cli::setup()` again while
+  work, a write-cycle wait or a scratch backup is pending is refused instead of
+  replacing the CLI's target and callbacks underneath it; an invalid replacement
+  keeps the current target.
 - Stop recompiling the Arduino framework on every PlatformIO build.
   `generate_version.py` now also runs as a `post:` script and adds the build
-  time and commit to project sources only (bench host: 155 s framework build,
-  then 41 s per repeat build). Without the `post:` entry it warns and keeps the
-  old global defines.
-- Recognize CLI error statuses that contain digits, such as `I2C_ERROR` and
-  `I2C_NACK_ADDR`, in the HIL runner's error checks and early rejection stop.
-- Run the HIL runner and bench flow tests against the host CLI under CTest
-  (and therefore in CI) instead of skipping them.
-- Reject duplicate HIL evidence fields and inconsistent write-commit, byte-count
-  or stage records; recheck saved preimages before programming and soaking.
-- Checkpoint each finite HIL step before sending commands, and prevent report
-  summary failures from leaving a newly published JSON PASS.
-- Replace blocking/competing example consoles with an explicit console owner,
-  bounded partial output and input polling; prevent detected RX loss from
-  executing a damaged command. Configure S2/S3 control lines and native IDF
-  console/power defaults explicitly for sustained runs.
-- Freeze completed CLI elapsed time and detect inconsistent repeated stress
-  reads without conflating content failures with successful physical transfers.
-- Keep HIL framing and session correlation bounded over long runs; preserve
-  proven failures when subsequent artifact or serial-close operations fail.
-- Reject a blocking readiness wait that finishes after its caller's deadline,
-  even when the physical programming barrier expired during the wait.
-- Complete the Zetta protocol-recovery sequence with START before the final
-  idle STOP; use the same electrical recovery in Arduino and native ESP-IDF.
-- Enforce WP setup/hold settling and keep failed WP initialization unavailable.
-- Preserve CLI target/context during active work, settling and retained scratch
-  backups; retain detailed primary/restore evidence across later diagnostics.
-- Use explicit uint32_t bank arithmetic in native EEPROM test models, fixing
-  Linux GCC conversion errors without weakening CI warnings or sanitizers.
-- Preserve the physical write-cycle barrier for unknown transport outcomes;
-  malformed results can no longer establish that a write had no effect.
-- Preserve distinct write/readback statuses, report mismatch offsets, and reset
-  stale geometry at teardown without discarding pending write/result evidence.
-- Harden Wire buffer/timeout handling and preserve typed native IDF NACK errors.
-- Reject unsupported characters through both CLI input entry points.
-- Fix PlatformIO native discovery so CLI and transport tests actually run.
+  date, time and Git commit to project sources only (bench host: 152 s framework
+  build, then 39 s per repeat build). Without the `post:` entry it warns and
+  keeps the old global defines.
+- Native tests: PlatformIO's `native` environment now runs the CLI tests it
+  previously skipped, and the test EEPROM models use explicit `uint32_t` bank
+  arithmetic, fixing Linux GCC conversion errors without weakening CI warnings
+  or sanitizers.
 
 ### Changed
 
-- Unified author, copyright and contact metadata: THYMOS Solution s.r.o., Jan Havelka, info@thymos.cz.
-- Store only passive health telemetry in each driver, keeping the public settings
-  snapshot unchanged; share staged read handling and isolate write-effect validation.
-- Consolidate blocking result consumption, CLI command aliases, adapter counters
-  and probe diagnostics; reuse Wire initialization for startup and recovery.
-- Remove duplicate CLI transport checks, migration-era version-generation
-  fallbacks and the obsolete IDF syntax-only checker. Full firmware builds remain
-  the platform validation path; archived vendor provenance stays preserved.
-- Document FieldCore-node ownership, routed callbacks, wrapping clocks and
-  retained programming barriers without adding firmware policy to the library.
-- Move non-template blocking helper execution into `src/BlockingMemory.cpp`;
-  retain public declarations and typed codec templates in the header.
-- Share tested WP and electrical recovery policies between ESP32 frameworks,
-  and include the new source/helpers in all build and package checks.
-- Add repository/homepage metadata for package consumers.
+- The examples now drive their consoles directly, which changes how to build
+  and connect:
+  - Both examples build only for ESP32-S2 and ESP32-S3. The Arduino example
+    requires Arduino-ESP32 3.3.11 or newer and `ARDUINO_USB_CDC_ON_BOOT=0`, and
+    stops with a build error otherwise. On S3 it uses the USB Serial/JTAG
+    driver; on S2 it uses TinyUSB CDC, which needs DTR asserted (`--dtr 1` in
+    the host tools) and no longer reboots on a 1200-baud/control-line sequence,
+    so later flashing may need the board's BOOT/RESET buttons.
+  - The native ESP-IDF example disables the SDK console, so `printf` and
+    `ESP_LOG` output no longer reaches the terminal; regenerate an existing
+    `sdkconfig`. On ESP32-S2 its console is UART0 through a USB-UART adapter
+    (GPIO43 TX, GPIO44 RX by default). Power management and tickless idle are
+    disabled for long connected runs.
+- The library has a second source file, `src/BlockingMemory.cpp`, for the
+  optional blocking facade. The CMake, ESP-IDF component and PlatformIO builds
+  include it; builds that list sources by hand must add it to use
+  `BlockingMemory`.
+- CLI startup runs the tracked `begin` presence check instead of an untracked
+  probe, so a missing EEPROM shows as degraded health, and then prints health and
+  help. It still never writes.
+- `read`/`dump` (and the new `hexdump` alias) accept any range within the
+  configured chip and print hex with ASCII; they were limited to 256 bytes of
+  hex.
+- `stress [N [interval_ms]]` reads each window of up to 16 bytes twice, compares
+  the two reads and moves across the whole array; it previously read the same
+  16 bytes at address 0. It takes an optional interval and prints periodic
+  `Repeat:` summaries with rounds, bytes and latency. A mismatch fails the
+  command without discarding the successful read evidence.
+- CLI transfer reports print symbolic kind, state and status names instead of
+  numbers, plus the request ID, separate write, verify and compare statuses, and
+  full error detail.
+- Package metadata: authors and copyright are THYMOS Solution s.r.o. and Jan
+  Havelka, with info@thymos.cz as contact, in LICENSE, source headers,
+  `library.json` and `idf_component.yml`. Both manifests name the GitHub
+  repository as homepage and repository.
+- Internal simplification with no intended behavior change: each driver stores
+  only its changing health counters (a smaller object; `settingsSnapshot()`
+  reports the same fields), reads share one transaction path, write-effect
+  evidence is checked in one place, the blocking facade consumes results in one
+  place, and the examples share one command-alias table, adapter counters,
+  probe-status mapping and Wire initialization for startup and recovery.
 
 ### Added
 
-- Record the first physical bench validation: a ZD24C02B-MAGMT on ESP32-S3 with
-  the Arduino example. It covers whole-array scratch campaigns at 100 kHz to
-  1 MHz, then the fault procedures and a one-hour mixed write/read soak at
-  1 MHz. Document what it found:
-  - transaction timeouts must cover one RTOS tick (1 ms with Arduino, 10 ms in
-    the native IDF example);
-  - Arduino reports read NACKs as generic I2C errors;
-  - Arduino core logs can appear on the S3 CLI console;
-  - USB resets left this board in download mode;
-  - every build recompiles the framework.
-
-  Also document how to build clock variants and that every device on a shared
-  bus must be rated for the chosen clock.
-- Record the second bench session (2026-12-05): the bench, procedure and
-  timeout runs on the Arduino (400 kHz) and native ESP-IDF (100 kHz) examples,
-  an interrupted restoration and the Zetta page-write pointer. Three soaks at
+- Request IDs: `requestRead`, `requestWrite`, `requestFill`, `requestVerify`,
+  `requestVerifiedWrite`, `requestVerifiedFill`, `requestCurrentRead` and
+  `requestUpdate` take a caller ID (1..0x7FFFFFFF), and `pollTransfer`,
+  `cancelTransfer`, `takeTransferResult` and `timeoutTransfer` take it back, so
+  a delayed owner action cannot affect newer work: it gets `BUSY` with
+  `REQUEST_ID_MISMATCH` and causes no I2C. `start*` calls get automatic IDs,
+  reported in `TransferResult::requestId`. `timeoutTransfer()` lets owners
+  without a clock hook end a transfer as timed out, keeping its write evidence
+  and the write-cycle wait.
+- Current-address reads (`readCurrentAddress`, `startCurrentRead`,
+  `requestCurrentRead`) for transports that opt in with
+  `Config::supportsCurrentAddressRead`. They run only while the driver knows the
+  chip's pointer. It tracks the pointer conservatively after reads (and after
+  Zetta page writes) and forgets it on bind, on failures or through
+  `invalidateCurrentAddress()`.
+- Compare-before-write updates (`startUpdate`, `requestUpdate`): each page
+  chunk is read first and written only if it differs, saving endurance.
+  `TransferResult` adds `bytesCompared`, `bytesSkipped`, `comparisonAttempted`
+  and `compareStatus`; `TransferKind` adds `CURRENT_READ`, `UPDATE` and
+  `VERIFIED_UPDATE`.
+- `TransferResult::verificationAttempted` and `verifyStatus` keep the last
+  readback result apart from the overall status, so it survives a later cancel
+  or timeout.
+- Synchronous `readByte()`, `readOnce()` and `read()` (no waiting or retries;
+  tracked by health), and `init()`/`unbind()` aliases.
+- Optional `BlockingMemory` facade for synchronous code: read, write, fill,
+  verify, update and CRC32 calls that run to completion through an
+  application-supplied wait callback and clock; typed little- and big-endian
+  integer, `bool`, `float` and `double` accessors; and `waitUntilReady()`, which
+  returns `TIMEOUT` if an application wait overruns the deadline, even when the
+  write cycle ended meanwhile. Header-only `MemoryHelpers.h` holds the codecs,
+  page/bank/range helpers and CRC32.
+- Getters and names matching the sibling libraries such as MB85RC:
+  `driverState()`, `getConfig()`, `getSettings()`, `capacityBytes()`,
+  `maxAddress()`, `variantName()`, `pageSizeBytes()`, `pageRemaining()`,
+  `maxWriteDataBytes()`, `maxReadDataBytes()`, the health counters and
+  timestamps, `toString()` overloads and `transportCodeName()`,
+  `writeCommitName()`, `transferKindName()` and `transferStateName()`, and the
+  `SettingsSnapshot` fields `bound`, `maxAddress` and current-address state.
+- First physical bench validation (2026-12-04, `docs/validation.md`): a
+  ZD24C02B-MAGMT on an ESP32-S3 board with the Arduino example passed
+  whole-array scratch campaigns at 100 kHz, 400 kHz, 800 kHz and 1 MHz, the
+  scheduler and fault procedures, and a one-hour mixed write/read soak at
+  1 MHz. Its findings led to the timeout, S3 console and rebuild fixes above.
+  It also documents:
+  - Arduino-ESP32 reports a read from an absent address as a generic
+    `I2C_ERROR`, not `I2C_NACK_ADDR`;
+  - USB resets left this board in ROM download mode; `--after watchdog_reset`
+    starts the firmware;
+  - every device on a shared bus must be rated for the chosen clock;
+  - how to build clock variants without editing files.
+- Second bench session (2026-12-05): the `hil_bench.py` `bench`, `procedures`
+  and `timeouts` runs passed on the Arduino example at 400 kHz and, for the
+  first time on hardware, on the native ESP-IDF example at 100 kHz. An
+  interrupted restoration was recovered with `restore confirm`, and the driver's
+  tracked pointer matched the chip's page-write pointer. Three Arduino soaks at
   400 kHz: an 8-hour run and an 8 h 51 min extension passed back to back; an
-  earlier run stopped after 7 h 8 min when 64 bytes of console output were
-  lost on the USB link, with no EEPROM failure.
-- Bench tools in `tools/hil_bench.py`, based on the 2026-12-04 session scripts:
-  a functional and speed benchmark, the scheduler and fault procedures, a mixed
-  write/read soak and a transaction-timeout sweep. Port, address, ACK set and
-  clock come from arguments. Programming needs `--allow-write` and a scratch
-  window, and the first failure stops the run. `tools/hil_flash.py` runs
-  esptool `write_flash` on an explicit port, with `--after watchdog_reset` as
-  an option.
-- Python HIL firmware expectations, read-only rejection matrix, optional heap
-  limits and physical-write counter checks; grouped host help and progress.
-- JSON/Markdown qualification reports with host provenance, explicit omitted
-  procedures, cleanup finalization and per-command soak timing; `--require-run`
-  prevents a dry run from returning a successful automation exit code.
-- Topic/per-command help, read-only quickstart, `detect`, targeted address probes,
-  bank coverage and per-address error summaries, legal bases and pointer mapping.
-- Rotating paired read stress with finite intervals, progress/latency/byte metrics,
-  and console queue/loss/capability telemetry.
-- Timed read-only Python soak campaigns with independent baseline/CRC checks,
-  heap/health/console sampling, bounded logs and atomic report checkpoints.
-- Detection/console regressions, actual-CLI soak transcripts and documented USB
-  backpressure/disconnect/long-run bench procedures.
-- Whole-command CLI session IDs and terminal outcomes, serial framing markers,
-  manual polling/timeout controls, cached bus configuration and an overall deadline.
-- Ended-only transfer limits, ACK-poll/timed-wait selection and conservative
-  write-cycle overrides for adapter and scheduler testing.
-- Expanded scratch procedures: cooperative ownership checks, nine-operation
-  mixed cycles, random shadow-window verification and all public typed codecs.
-- A bounded serial HIL runner with explicit write opt-in, durable preimages,
-  strict stage/restoration evidence and offline/actual-CLI transcript tests.
-- Current-address reads with explicit transport opt-in and conservative pointer
-  tracking; direct synchronous reads and init/unbind lifecycle aliases.
-- Cooperative compare-before-write updates, skipped-byte/comparison evidence,
-  and an optional blocking facade with typed endian-safe storage and CRC32.
-- Comprehensive scratch CLI suites, typed demo, finite watch, full-array selftest,
-  retained backups and explicit recovery after failed/cancelled programming.
-- Tracked startup initialization/health/help, page/timing/threshold diagnostics,
-  transfer counters/assertions, optional WP GPIO and interface recovery hooks.
-- Pure-read transport and bus-recovery regressions plus a field-helper suite.
-- Sibling health/config/settings/memory getters and enum diagnostic names.
-- Correlated requests, qualified polling/cancellation/result consumption, and
-  owner-declared timeouts for clockless integrations.
-- Full-range cooperative hex/ASCII, text, strings and CRC32 CLI tools; variants,
-  size, heap, verbose and read-only selftest diagnostics.
-- Transport regression suite, reproducible exported-package checks, and the
-  documented sixteen-library audit and validation results.
+  earlier run stopped after 7 h 8 min when 64 bytes of console output were lost
+  on the USB link, with no EEPROM failure. The native ESP-IDF example also
+  reports a read from an absent address as `I2C_ERROR` (ESP-IDF 5.5.5 returned
+  `ESP_ERR_INVALID_STATE`); probes and `begin` keep `I2C_NACK_ADDR`.
+- CLI memory commands: `text` (escaped ASCII), `strings` and `crc` (CRC32)
+  stream any range one transaction at a time; `selftest` reads the whole
+  configured array; `watch` repeats a read; `current` performs a current-address
+  read; `update`/`uverify` compare before writing. Also `variants`, `size`,
+  `heap` and `verbose`.
+- CLI help and detection: `help <topic>`, `help <command>` and a read-only
+  `help quickstart`; `detect` (alias of `discover`) reports configured bank
+  coverage and keeps per-address transport errors apart from absent addresses;
+  `probe <address>` checks one address; profile lists show every legal base
+  address; `page` shows an address's page/bank mapping, `geometry`/`timing` the
+  cached layout and timing, and `offline` sets the OFFLINE threshold; `console`
+  reports output-queue, loss and capability telemetry.
+- CLI command sessions for automation: each asynchronous command prints
+  `CLI accepted` and one terminal `CLI result` line with a session ID (`result`
+  repeats it), and finished commands keep their final elapsed time. `hilmark`
+  echoes serial framing markers, `job auto/step/cancel/timeout` give manual
+  control of polling, `deadline <ms>` bounds a whole command, and `bus` shows
+  the configured pins and clock.
+- CLI test controls: while ended, `limits` lowers transfer sizes, `ackpoll`
+  switches between ACK polling and the timed write wait, and `writecycle`
+  lengthens (never shortens) the programming wait. `stats`,
+  `xfer_stats`/`xfer_reset` and `xfer_assert` show, reset and check physical
+  transfer counters.
+- Optional WP control and bus recovery, shared by both examples: `wp` drives a
+  WP GPIO selected with `EEPROM24CXX_WP_PIN`; it starts protected, waits 5 us
+  around each change to meet the Zetta setup/hold time and stays unavailable if
+  initialization fails. `iface_reset` runs the Zetta recovery sequence (up to
+  nine clocks, START, then STOP) and then waits a full write cycle. Neither runs
+  automatically.
+- Example build settings in `BoardConfig.h`: `EEPROM24CXX_I2C_FREQUENCY_HZ`,
+  `EEPROM24CXX_I2C_TIMEOUT_MS`, `EEPROM24CXX_SERIAL_BAUD`,
+  `EEPROM24CXX_SERIAL_TX`/`EEPROM24CXX_SERIAL_RX` (native S2 UART) and
+  `EEPROM24CXX_WP_PIN`.
+- Scratch tests that consume endurance only in a caller-chosen region and only
+  with a final `confirm`: `rw_suite`, `xfer_demo` (cooperative-ownership
+  checks), `stress_mix` (nine-operation mixed cycles), `randbench` (random reads
+  checked against a shadow image) and `typed_demo` (every public typed codec).
+  Each backs up the region in RAM, checks the whole window before restoring,
+  then restores and verifies it. A failed or cancelled write keeps the backup
+  for an explicit `restore confirm` instead of retrying; `scratch` and `result`
+  keep the last primary and restoration results separately.
+- `tools/hil_runner.py`, a serial qualification runner for the example CLI
+  (repository-only, like all `tools/`). The default campaign is read-only: it
+  saves a full-array copy, compares firmware CRC and selftest results with it,
+  and exercises discovery, presence, current-address reads, stress and watch.
+  `--soak-hours` adds a timed read-only soak (up to seven days) that compares
+  reads and CRCs with the saved copy, samples heap, health and console, and
+  keeps its logs bounded. Programming tests need `--allow-write` and a scratch
+  window: the runner saves the scratch preimage to disk before the first write
+  and rechecks it before each programming step and before a soak, rejects
+  duplicate or contradictory evidence (write-commit, byte counts, stages,
+  restoration) and stops at the first failure without retrying or restoring.
+  Serial framing and session matching stay bounded on long runs, and error
+  statuses with digits (`I2C_ERROR`, `I2C_NACK_ADDR`) are recognized.
+- Runner checks and reports: firmware expectations (`--expect-version`,
+  `--expect-commit`, `--expect-target`, `--expect-framework`,
+  `--expect-clean`), a 30-command read-only rejection matrix
+  (`--include-guards`), heap limits and checks that read-only work made no
+  physical write. JSON and Markdown reports record host provenance and omitted
+  procedures and are checkpointed before and after each command. A failed report
+  write cannot leave a newly published PASS, a later artifact or serial-close
+  error cannot hide an established FAIL, and `--require-run` makes a dry run
+  exit 2 so automation cannot mistake it for a pass.
+- `tools/hil_bench.py`, built from the 2026-12-04 session scripts, with
+  `bench` (functional checks and timings), `procedures` (scheduler and fault
+  procedures), `soak` (mixed write/read) and `timeouts` (transaction-timeout
+  sweep) modes. Port, model, address, expected ACK set and expected clock come
+  from arguments. Programming needs `--allow-write` and a scratch window, the
+  first failure stops the run, and a completed run restores the window and
+  compares the whole array. `tools/hil_flash.py` runs esptool `write_flash` on
+  an explicit port, with `--after watchdog_reset` as an option.
+- Host tests and CI: new transport (including pure reads and bus recovery),
+  helper, diagnostics, detection and console suites. CTest also runs the Python
+  tool tests and a CLI transcript test against a host build of the CLI with a
+  modeled EEPROM, so the runner and bench flows run in CI instead of being
+  skipped; building the tests now needs Python 3.10 or newer. CI packs the
+  PlatformIO package, checks its contents and builds the extracted copy with
+  strict warnings.
+- Documentation: `docs/field-helpers.md` maps the Zetta chip's functions to APIs
+  and CLI commands. `docs/integration.md` adds guidance for firmware that runs
+  the driver from its own I2C task (written for FieldCore-node): one driver per
+  EEPROM behind a multiplexer, request IDs, wrapping millisecond clocks and a
+  write-cycle wait that outlives cancellation. `docs/hardware-validation.md`
+  covers USB/console settings, backpressure, disconnect and long-run
+  procedures, and restoring an `idf_component.yml` rewritten by pioarduino when
+  projects share a PlatformIO package folder. `docs/audit-2026-09-26.md`
+  records the API audit against sixteen sibling I2C libraries.
+
+### Removed
+
+- `tools/check_idf_sdk_compile.py`, a syntax-only check against ESP-IDF
+  headers; full native ESP-IDF firmware builds cover it.
+- `generate_version.py` no longer guesses the header folder, a leftover from
+  the TMP1x2 migration; it uses the first header listed in `library.json` and
+  fails if that file is missing.
 
 ## EEPROM24Cxx 1.0.0 - 2026-09-22
 
 ### Added
 
-- Zetta ZD24C02B default and explicit 24Cxx geometry profiles.
+- Zetta ZD24C02B default, generic C01 to C512 layouts, Microchip 24LC1025,
+  ST M24M01 and custom geometry profiles.
 - Framework-neutral, owner-polled EEPROM reads, page writes, fill and verification.
 - Typed transport outcomes, write-effect evidence, write-cycle handling and passive health.
 - Shared colored Arduino/native ESP-IDF diagnostic CLI, native tests and S2/S3 builds.
@@ -151,4 +301,5 @@
 
 - Corrected the library target from the mistakenly requested TMP102/TMP112
   temperature sensors to 24Cxx EEPROM memory. The former API is removed;
-  its original commit remains in Git history.
+  its original commit remains in Git history and its vendor references are
+  archived under `docs/archive/tmp1x2-reference/`.
