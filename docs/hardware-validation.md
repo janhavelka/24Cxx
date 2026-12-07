@@ -334,6 +334,11 @@ interpreter or the one given by `--python`; `--esptool` names an esptool script
 (run with that interpreter) or executable instead. `--after` defaults to
 esptool's `hard_reset`; use `watchdog_reset` only for a board that a USB reset
 leaves in download mode (see the [board notes](hardware-validation.md#bus-clock-timeout-and-board-notes)).
+esptool runs with `PYTHONIOENCODING=utf-8`: on 2026-12-07, esptool 5.3.0 (as
+installed by a newer PlatformIO platform) crashed on its Unicode progress bar
+when its output was piped on Windows. It had already erased the region, so the
+board then boot-looped with `invalid header: 0xffffffff` until it was flashed
+again.
 `--dry-run` prints the command. With PlatformIO's bundled esptool:
 
 ```powershell

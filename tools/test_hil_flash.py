@@ -57,8 +57,8 @@ class FlashTests(unittest.TestCase):
         class Result:
             returncode = 3
 
-        def runner(command, check):
-            calls.append((command, check))
+        def runner(command, check, env):
+            calls.append((command, check, env))
             return Result()
         argv = [str(self.image), "--port", "COM5", "--chip", "esp32s3"]
         with contextlib.redirect_stdout(io.StringIO()) as output:
@@ -67,10 +67,11 @@ class FlashTests(unittest.TestCase):
             self.assertEqual(flash.main(argv, runner=runner), 3)
         self.assertEqual(len(calls), 1)
         self.assertFalse(calls[0][1])
+        self.assertEqual(calls[0][2]["PYTHONIOENCODING"], "utf-8")
         self.assertIn("write_flash", output.getvalue())
 
     def test_launch_failure_is_reported(self):
-        def runner(command, check):
+        def runner(command, check, env):
             raise FileNotFoundError("esptool")
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertEqual(flash.main([str(self.image), "--port", "COM5", "--chip", "esp32s3"], runner=runner), 2)

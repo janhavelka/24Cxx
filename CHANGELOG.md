@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- `tools/hil_flash.py` runs esptool with UTF-8 output. esptool 5.x prints a
+  Unicode progress bar; with piped or redirected output on Windows it crashed
+  after erasing the flash, leaving the board boot-looping on a blank image.
+
 - The native ESP-IDF example's PlatformIO project now reports the build time
   and Git commit in `version` instead of `unknown`. Its `version_metadata.py`
   runs `scripts/generate_version.py` when building from a repository checkout.

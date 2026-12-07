@@ -7,10 +7,15 @@ It never chooses a port and never changes esptool's reset mode on its own:
 a board whose USB reset leaves it in ROM download mode (see
 docs/hardware-validation.md). esptool runs from the current interpreter
 (python -m esptool) unless --esptool names a script or executable.
+
+esptool runs with PYTHONIOENCODING=utf-8: esptool 5.x prints a Unicode
+progress bar, and on Windows a piped or redirected cp1252 output made it crash
+after erasing, leaving the flash blank.
 """
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -68,8 +73,9 @@ def main(argv=None, *, runner=subprocess.run) -> int:
     print(subprocess.list2cmdline(command), flush=True)
     if args.dry_run:
         return 0
+    environment = dict(os.environ, PYTHONIOENCODING="utf-8")
     try:
-        return runner(command, check=False).returncode
+        return runner(command, check=False, env=environment).returncode
     except OSError as error:
         print(f"could not start esptool: {error}", file=sys.stderr)
         return 2
