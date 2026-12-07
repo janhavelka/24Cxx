@@ -1,3 +1,4 @@
+# Checked with Doxygen 1.13.2; the CI docs job pins the same release.
 # Strict Doxygen configuration for the EEPROM24Cxx API documentation.
 
 PROJECT_NAME           = "EEPROM24Cxx"

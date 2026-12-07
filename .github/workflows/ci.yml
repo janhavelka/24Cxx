@@ -16,8 +16,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - run: sudo apt-get update && sudo apt-get install -y doxygen && doxygen --version
-      - run: mkdir -p build/doxygen && doxygen Doxyfile
+      # Pinned to the release Doxyfile is checked with; Ubuntu's 1.9.8 lacks
+      # IMPLICIT_DIR_DOCS and treats every README.md as a main page.
+      - run: curl -fsSL https://github.com/doxygen/doxygen/releases/download/Release_1_13_2/doxygen-1.13.2.linux.bin.tar.gz | tar -xz -C "$RUNNER_TEMP"
+      - run: mkdir -p build/doxygen && "$RUNNER_TEMP/doxygen-1.13.2/bin/doxygen" --version && "$RUNNER_TEMP/doxygen-1.13.2/bin/doxygen" Doxyfile
   package:
     runs-on: ubuntu-24.04
     steps:
