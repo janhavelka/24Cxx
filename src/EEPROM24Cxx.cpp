@@ -52,7 +52,8 @@ Status mismatchedRequest() {
 
 Geometry geometryFor(DeviceVariant v) {
   switch (v) {
-    case DeviceVariant::ZETTA_ZD24C02B: case DeviceVariant::C02: return {256, 8, 1, 0, 0, 5};
+    case DeviceVariant::ZETTA_ZD24C02B: return {256, 8, 1, 0, 0, cmd::DEFAULT_WRITE_CYCLE_MS};
+    case DeviceVariant::C02: return {256, 8, 1, 0, 0, 5};
     case DeviceVariant::C01: return {128, 8, 1, 0, 0, 5};
     case DeviceVariant::C04: return {512, 16, 1, 1, 0, 5};
     case DeviceVariant::C08: return {1024, 16, 1, 2, 0, 5};

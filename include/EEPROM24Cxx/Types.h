@@ -4,6 +4,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "EEPROM24Cxx/CommandTable.h"
 #include "EEPROM24Cxx/Status.h"
 
 namespace EEPROM24Cxx {
@@ -40,7 +41,7 @@ struct Geometry {
   uint8_t wordAddressBytes = 1; ///< Pointer bytes sent per access: 1 or 2, big-endian.
   uint8_t bankAddressBits = 0; ///< Upper address bits carried in the I2C address (0-3).
   uint8_t bankAddressShift = 0; ///< Location of bank bits in the 7-bit I2C address.
-  uint32_t writeCycleMs = 5; ///< Manufacturer's maximum tWR, rounded up.
+  uint32_t writeCycleMs = cmd::DEFAULT_WRITE_CYCLE_MS; ///< Manufacturer's maximum tWR, rounded up.
 };
 /// @brief Return the layout preset for a variant.
 /// @param variant Preset to look up.
