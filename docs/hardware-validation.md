@@ -210,7 +210,10 @@ An SDK accepting bytes is not proof that the terminal received them: on
 2026-12-05, 64 bytes accepted by the S3 driver never reached the host (see
 [validation results](validation.md#soaks-at-400-khz)). Native S2 UART cannot
 detect whether the USB-UART host is present. S3 connection telemetry observes
-USB host activity, not whether a terminal has the port open.
+USB host activity, not whether a terminal has the port open. ESP-IDF's
+`usb_serial_jtag_is_connected()` can report a one-tick false disconnect after
+hours of uptime, so the S3 examples report `connected=0` only after it stays
+false for 250 ms (`examples/common/HostPresence.h`).
 
 TinyUSB and UART expose receive overflow events, which invalidate queued input
 before accepting another line. Native UART also treats a full event queue as

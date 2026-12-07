@@ -16,6 +16,13 @@
   sources in its own environment; only those sources recompile on a repeat
   build. `generate_version.py` also finds the library root from a project in a
   subfolder.
+- The ESP32-S3 examples no longer report a false `connected=0` in `console`.
+  ESP-IDF's `usb_serial_jtag_is_connected()` uses up its tolerance for ticks
+  without a USB start-of-frame and does not refill it while connected, so after
+  a few hours a single such tick reads as a disconnect for about 1 ms. A 24-hour
+  read-only soak stopped on one such sample after 2.6 hours, although the host
+  received that reply. The new `examples/common/HostPresence.h` reports absence
+  only after the flag stays false for 250 ms and is sampled on every loop pass.
 
 ### Changed
 

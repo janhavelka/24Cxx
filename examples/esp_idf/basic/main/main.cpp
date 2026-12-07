@@ -24,6 +24,7 @@
 #include "BoardConfig.h"
 #include "Eeprom24CxxCli.h"
 #include "ConsoleOutput.h"
+#include "HostPresence.h"
 #include "IdfTransportHelpers.h"
 #include "Esp32WriteProtect.h"
 #include "Esp32BusRecovery.h"
@@ -115,9 +116,14 @@ bool checkConsoleInput() {
   return false;
 #endif
 }
+uint32_t nowMs(void*) { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+#if CONFIG_IDF_TARGET_ESP32S3
+eeprom24cxx_cli::HostPresence hostPresence;
+int8_t sampleHostPresence() { return hostPresence.sample(usb_serial_jtag_is_connected(), nowMs(nullptr)); }
+#endif
 eeprom24cxx_cli::ConsoleStats consoleStats(void*) {
 #if CONFIG_IDF_TARGET_ESP32S3
-  app.console.stats().connected = usb_serial_jtag_is_connected() ? 1 : 0;
+  app.console.stats().connected = sampleHostPresence();
 #endif
   return app.console.stats();
 }
@@ -157,7 +163,6 @@ TransportResult probeI2c(uint8_t address, uint32_t timeoutMs, void*) {
 Status probeAddress(uint8_t address, void*) {
   return eeprom24cxx_cli::probeStatus(probeI2c(address, board::I2C_TIMEOUT_MS, nullptr), "IDF address probe");
 }
-uint32_t nowMs(void*) { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 void output(void*, const char* format, va_list args) { app.console.append(format, args); }
 eeprom24cxx_cli::TransferStats stats(void*) { return app.stats; }
 void resetTransferStats(void*) { app.stats = {}; }
@@ -255,6 +260,9 @@ void startCli() {
 extern "C" void app_main() {
   if (initializeConsole()) startCli();
   while (true) {
+#if CONFIG_IDF_TARGET_ESP32S3
+    (void)sampleHostPresence();
+#endif
     app.console.drain(nowMs(nullptr), writeConsole);
     (void)checkConsoleInput();
     for (unsigned count = 0; app.cliReady && app.console.outputReady() && count < 64; ++count) {

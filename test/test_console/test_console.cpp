@@ -1,4 +1,5 @@
 #include "ConsoleOutput.h"
+#include "HostPresence.h"
 #include "../support/CliFixture.h"
 #include <algorithm>
 
@@ -97,6 +98,22 @@ int main() {
   const auto before = paused.transfers; paused.output.clear(); pausedCli.processCommand("read 0 16");
   CHECK(paused.run(pausedCli, 10) && paused.transfers == before);
   CHECK(paused.output.find("outcome=TIMED_OUT") != std::string::npos);
+
+  // S3 host presence bridges one-tick false disconnects but reports a sustained
+  // absence, including across the millisecond counter wrap.
+  using eeprom24cxx_cli::HostPresence;
+  HostPresence presence;
+  CHECK(presence.sample(false, 0) == 0);
+  CHECK(presence.sample(true, 10) == 1);
+  CHECK(presence.sample(false, 11) == 1 && presence.sample(true, 12) == 1);
+  CHECK(presence.sample(false, 12 + HostPresence::CONFIRM_MS - 1) == 1);
+  CHECK(presence.sample(false, 12 + HostPresence::CONFIRM_MS) == 0);
+  CHECK(presence.sample(false, 12 + 2 * HostPresence::CONFIRM_MS) == 0);
+  CHECK(presence.sample(true, 1000) == 1);
+  HostPresence wrapped;
+  CHECK(wrapped.sample(true, UINT32_MAX - 5U) == 1);
+  CHECK(wrapped.sample(false, HostPresence::CONFIRM_MS - 7U) == 1);
+  CHECK(wrapped.sample(false, HostPresence::CONFIRM_MS - 6U) == 0);
   std::puts("[PASS] bounded console, backpressure, help, rotating paired stress and retained timing");
   return 0;
 }

@@ -16,6 +16,7 @@
 #include "../common/BoardConfig.h"
 #include "../common/Eeprom24CxxCli.h"
 #include "../common/ConsoleOutput.h"
+#include "../common/HostPresence.h"
 #include "../common/WireTransportHelpers.h"
 #include "../common/Esp32WriteProtect.h"
 #include "../common/Esp32BusRecovery.h"
@@ -37,6 +38,10 @@ using namespace EEPROM24Cxx;
 eeprom24cxx_cli::Cli cli;
 eeprom24cxx_cli::ConsoleOutput console;
 bool cliReady = false;
+#if CONFIG_IDF_TARGET_ESP32S3
+eeprom24cxx_cli::HostPresence hostPresence;
+int8_t sampleHostPresence() { return hostPresence.sample(usb_serial_jtag_is_connected(), millis()); }
+#endif
 #if CONFIG_IDF_TARGET_ESP32S2
 USBCDC consoleSerial;
 std::atomic<bool> rxOverflow{false};
@@ -97,7 +102,7 @@ int readConsole() {
 }
 eeprom24cxx_cli::ConsoleStats consoleStats(void*) {
 #if CONFIG_IDF_TARGET_ESP32S3
-  console.stats().connected = usb_serial_jtag_is_connected() ? 1 : 0;
+  console.stats().connected = sampleHostPresence();
 #else
   // USBCDC::operator bool requires DTR and RTS. CDC writes require only DTR.
   console.stats().connected = tud_cdc_n_connected(0) ? 1 : 0;
@@ -199,6 +204,9 @@ void setup() {
   cliReady = true;
 }
 void loop() {
+#if CONFIG_IDF_TARGET_ESP32S3
+  (void)sampleHostPresence();
+#endif
   console.drain(millis(), writeConsole);
   for (unsigned count = 0; cliReady && console.outputReady() && count < 64; ++count) {
 #if CONFIG_IDF_TARGET_ESP32S2
