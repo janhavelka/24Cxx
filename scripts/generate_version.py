@@ -11,6 +11,9 @@ Default behavior:
       extra_scripts = pre:scripts/generate_version.py, post:scripts/generate_version.py
   Without the ``post:`` entry, the ``pre:`` run falls back to the global
   environment, which works but recompiles the framework on every build.
+  ESP-IDF projects compile their sources in the framework builder's own
+  environment, which takes ``build_src_flags`` but never sees ``projenv``; for
+  them the ``pre:`` run adds the metadata to ``build_src_flags`` instead.
 - when run standalone: sync generated headers if needed
 
 Standalone commands:
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 from datetime import datetime
@@ -56,7 +60,13 @@ SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 def _find_project_root() -> Path:
     if ENV is not None:
-        return Path(ENV["PROJECT_DIR"]).resolve()
+        # Example projects (examples/esp_idf/basic) build from a subfolder;
+        # the library root is the nearest folder with library.json.
+        start = Path(ENV["PROJECT_DIR"]).resolve()
+        for candidate in (start, *start.parents):
+            if (candidate / "library.json").is_file():
+                return candidate
+        return start
     return Path(__file__).resolve().parent.parent
 
 
@@ -158,23 +168,45 @@ def _post_phase_configured() -> bool:
     return False
 
 
-def _append_build_metadata_defines(target_env, namespace: str, project_root: Path) -> None:
+def _build_metadata_values(namespace: str, project_root: Path) -> List[Tuple[str, str]]:
     now = datetime.now()
     build_date = now.strftime("%Y-%m-%d")
     build_time = now.strftime("%H:%M:%S")
-    build_timestamp = f"{build_date} {build_time}"
     git_commit, git_status = _get_git_info(project_root)
     prefix = _macro_prefix(namespace)
+    return [
+        (f"{prefix}_BUILD_DATE", build_date),
+        (f"{prefix}_BUILD_TIME", build_time),
+        (f"{prefix}_BUILD_TIMESTAMP", f"{build_date} {build_time}"),
+        (f"{prefix}_GIT_COMMIT", git_commit),
+        (f"{prefix}_GIT_STATUS", git_status),
+    ]
 
-    target_env.Append(
-        CPPDEFINES=[
-            (f"{prefix}_BUILD_DATE", _cpp_string_literal(build_date)),
-            (f"{prefix}_BUILD_TIME", _cpp_string_literal(build_time)),
-            (f"{prefix}_BUILD_TIMESTAMP", _cpp_string_literal(build_timestamp)),
-            (f"{prefix}_GIT_COMMIT", _cpp_string_literal(git_commit)),
-            (f"{prefix}_GIT_STATUS", _cpp_string_literal(git_status)),
-        ]
-    )
+
+def _append_build_metadata_defines(target_env, namespace: str, project_root: Path) -> None:
+    target_env.Append(CPPDEFINES=[
+        (name, _cpp_string_literal(value))
+        for name, value in _build_metadata_values(namespace, project_root)
+    ])
+
+
+def _append_build_metadata_src_flags(target_env, namespace: str, project_root: Path) -> None:
+    # PlatformIO parses build_src_flags like build_flags (shlex split, then it
+    # escapes the quotes itself), so pass plain "value" string literals.
+    target_env.Append(SRC_BUILD_FLAGS=[
+        shlex.quote(f'-D{name}="{value}"')
+        for name, value in _build_metadata_values(namespace, project_root)
+    ])
+
+
+def _is_espidf_project() -> bool:
+    if ENV is None:
+        return False
+    frameworks = ENV.get("PIOFRAMEWORK", [])
+    if isinstance(frameworks, str):
+        frameworks = [frameworks]
+    names = {str(name).strip().lower() for name in frameworks}
+    return "espidf" in names and "arduino" not in names
 
 
 def _render_version_header(namespace: str, version: str) -> str:
@@ -400,12 +432,15 @@ if ENV is not None:
     _root = _find_project_root()
     _namespace = _resolve_namespace_dir(_root).name
     if PROJENV is not None:
-        _append_build_metadata_defines(PROJENV, _namespace, _root)
+        if not _is_espidf_project():
+            _append_build_metadata_defines(PROJENV, _namespace, _root)
     else:
         result = main([])
         if result != 0:
             raise SystemExit(result)
-        if not _post_phase_configured():
+        if _is_espidf_project():
+            _append_build_metadata_src_flags(ENV, _namespace, _root)
+        elif not _post_phase_configured():
             print(
                 "generate_version.py: no post: entry in extra_scripts; build "
                 "metadata goes to the global environment and forces framework "

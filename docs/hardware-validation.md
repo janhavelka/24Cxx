@@ -70,8 +70,8 @@ or `native-esp-idf`). `--expect-commit` accepts 7..40 hex digits and compares
 their common prefix with the reported SHA; it cannot prove digits absent from an
 abbreviated firmware SHA. `--expect-clean` requires a reported clean source tree.
 Unknown identity never satisfies an explicit requirement. Builds without
-injected Git metadata, including the native IDF example, report unknown and
-cannot satisfy those Git requirements. These checks compare firmware
+injected Git metadata, such as the native IDF example built with `idf.py`,
+report unknown and cannot satisfy those Git requirements. These checks compare firmware
 declarations; they do not independently inspect flash contents or certify
 physical part markings.
 

@@ -28,6 +28,8 @@ REQUIRED = {
     "examples/common/Esp32BusRecovery.h", "examples/common/WriteProtect.h",
     "examples/esp_idf/basic/CMakeLists.txt", "examples/esp_idf/basic/main/CMakeLists.txt",
     "examples/esp_idf/basic/main/main.cpp", "examples/esp_idf/basic/sdkconfig.defaults",
+    "examples/esp_idf/basic/platformio.ini", "examples/esp_idf/basic/version_metadata.py",
+    "platformio-pins.ini",
     "docs/integration.md", "docs/field-helpers.md", "docs/validation.md", "docs/reference/README.md",
 }
 FORBIDDEN_PARTS = {".git", ".github", ".pio", ".vscode", "managed_components", "__pycache__"}

@@ -166,10 +166,12 @@ PATCH) and `VERSION_FULL`, plus `BUILD_DATE`, `BUILD_TIME`,
 `EEPROM24CXX_*` macro, such as `EEPROM24CXX_VERSION_STRING`, that a build may
 predefine. Build metadata reads `unknown` unless the build defines it. The root
 PlatformIO environments run the same script as `pre:` and `post:` extra
-scripts; the `post:` run adds the build time and commit to project sources only,
-so repeat builds reuse the compiled framework. CMake, `idf.py` and the
-`examples/esp_idf/basic` PlatformIO project do not add them and report
-`unknown`. The CLI `version` command prints `VERSION_FULL`.
+scripts, and the `examples/esp_idf/basic` PlatformIO project runs it through
+its `version_metadata.py`; both add the build time and commit to project
+sources only, so repeat builds reuse the compiled framework. CMake and `idf.py`
+builds, and the example built from a package (which omits `scripts/`), report
+`unknown`. The CLI
+`version` command prints `VERSION_FULL`.
 
 ## References and evidence
 

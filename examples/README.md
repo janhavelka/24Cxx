@@ -35,11 +35,13 @@ it). The native example also supports `idf.py` (ESP-IDF 5.3 or newer) from
 idf.py -C examples/esp_idf/basic set-target esp32s3 build
 ```
 
-Root PlatformIO builds run `scripts/generate_version.py` as `pre:` and `post:`
-extra scripts, so `version` reports the library version, commit and build time;
-only project sources are recompiled when that metadata changes. The native IDF
-example, built through PlatformIO or `idf.py`, reports the commit and build time
-as `unknown`.
+Both PlatformIO projects run `scripts/generate_version.py`: the root as `pre:`
+and `post:` extra scripts, `examples/esp_idf/basic` through its
+`version_metadata.py`. `version` then reports the library version, commit and
+build time, and only project sources are recompiled when that metadata changes.
+The native IDF example built with `idf.py`, or from a package copy without
+`scripts/`, reports the commit and build time as `unknown`. Both projects take
+the platform version from the shared `platformio-pins.ini`.
 
 Bus pins, clock, timeout, WP pin and the native S2 UART pins are build defines
 in `common/BoardConfig.h` (`EEPROM24CXX_I2C_SDA`, default GPIO8;

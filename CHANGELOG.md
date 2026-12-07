@@ -2,7 +2,25 @@
 
 ## Unreleased
 
+### Fixed
+
+- The native ESP-IDF example's PlatformIO project now reports the build time
+  and Git commit in `version` instead of `unknown`. Its `version_metadata.py`
+  runs `scripts/generate_version.py` when building from a repository checkout.
+  For ESP-IDF projects the script adds the metadata to `build_src_flags` during
+  the `pre:` phase, because PlatformIO's ESP-IDF builder compiles project
+  sources in its own environment; only those sources recompile on a repeat
+  build. `generate_version.py` also finds the library root from a project in a
+  subfolder.
+
 ### Changed
+
+- The root PlatformIO project and the native ESP-IDF example share the
+  platform pin through `platformio-pins.ini` (also in the package), so the two
+  can no longer drift apart.
+- The Zetta preset and `Geometry`'s default write-cycle time use
+  `cmd::DEFAULT_WRITE_CYCLE_MS` instead of a separate literal; the value is
+  unchanged (5 ms).
 
 - Document the whole public API for Doxygen and build it strictly: every
   public type, member, enum value, function and parameter in
