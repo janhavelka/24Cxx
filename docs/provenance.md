@@ -1,15 +1,17 @@
 # Source provenance
 
-The user's corrected target is Zetta ZD24C02B-MAGMT and the general 24Cxx I2C
-EEPROM family. The repository folder remains `24Cxx`; the package, namespace
-and include directory are named `EEPROM24Cxx` because C++ identifiers cannot
-start with a digit.
+The target is Zetta ZD24C02B-MAGMT and the general 24Cxx I2C EEPROM family,
+as corrected after an initial request for a TMP1x2 temperature-sensor library.
+The repository folder remains `24Cxx`; the package, namespace and include
+directory are named `EEPROM24Cxx` because C++ identifiers cannot start with a
+digit.
 
 The initial commit `0c1cb48` implemented TMP1x2 because of the original request.
-That sensor API, implementation and tests are replaced by EEPROM code. The
-initial commit remains available in Git history. Its reference material is
-preserved separately under `docs/archive/tmp1x2-reference/` and is not an EEPROM
-specification or build dependency.
+The next commit, `8d02ca7`, replaced that sensor API, implementation and tests
+with EEPROM code; the sensor code remains available only in Git history. Its
+reference material is preserved separately under `docs/archive/tmp1x2-reference/`
+(repository-only, not in release packages) and is not an EEPROM specification
+or build dependency.
 
 The repository/build scaffold, version generator and terminal styling came
 from the earlier setup, which reused sibling `Projects/TMP1x2` commit

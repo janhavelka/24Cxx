@@ -1,8 +1,17 @@
 # Local library comparison
 
-The sibling Projects directory was audited again on 2026-10-11. Sixteen existing
+This page is a dated snapshot. It records sibling-library audits made on
+2026-09-26 and 2026-10-11 and is not refreshed for each release: the sibling
+revisions, versions and directory contents below are those inspected then, and
+the sibling repositories may have changed since. The "Chosen contracts" and
+"EEPROM differences" sections still describe this library's design; for its
+current behavior, the code and the [integration guide](integration.md) take
+precedence.
+
+On 2026-10-11 the sibling Projects directory was audited again. Sixteen
 standalone I2C libraries were found; application repositories, dependencies,
-archives and worktrees are excluded. `EEPROM_24Cxx` is empty.
+archives and worktrees were excluded. An `EEPROM_24Cxx` directory was empty at
+the time.
 
 The [earlier audit findings and parity matrix](audit-2026-09-26.md) record the
 initial API comparison. The deeper CLI/procedure audit below compares actual

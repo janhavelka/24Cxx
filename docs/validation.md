@@ -1,26 +1,58 @@
 # Validation results
 
+Sections are newest first. Each dated section records what was run on that
+date; later sections can close the items it left open.
+
+## Summary
+
+Physical results come from one board: the Likal_coils ESP32-S3 head board with
+one ZD24C02B-MAGMT at 0x54, on an I2C bus shared with five other devices. They
+are serial evidence from the example CLI only. Nothing was captured or measured
+on the bus, and WP was neither driven nor measured.
+
+| Area | Result | Sessions |
+| --- | --- | --- |
+| Arduino example, ESP32-S3 | Qualification campaign with rejection matrix and whole-array scratch suites: 81 of 81 steps at 100 kHz, 400 kHz, 800 kHz and 1 MHz; a 27-check benchmark at each clock. Procedures at 1 MHz (65 of 68 checks: two script errors and the `timeout 1` limit) and at 400 kHz (70 of 70) | 2026-12-04, 2026-12-05 |
+| Native ESP-IDF example, ESP32-S3 | Bench (48 of 48), procedures (70 of 70) and timeout sweep at 100 kHz | 2026-12-05 |
+| Scheduler and fault procedures | Stepping, cancel and owner timeout during programming, interrupted restoration (Arduino), deadlines, timed write wait and chunk limits, absent target, `stop`, `recover`, `iface_reset` on an idle bus | 2026-12-04, 2026-12-05 |
+| Zetta pointer behaviour | Current-address read and last-byte wrap (both examples), page-write pointer (Arduino) | 2026-12-04, 2026-12-05 |
+| Timeout rounding fix | Timeouts from 1 ms pass on both examples, at 400 kHz (Arduino) and 100 kHz (native) | 2026-12-05 |
+| Mixed write/read soaks, Arduino | 1 h at 1 MHz; 8 h and 8 h 51 min back to back at 400 kHz with no failure. An earlier 7 h 8 min run stopped when 64 bytes of console output were lost on the USB link, with no EEPROM fault | 2026-12-04, 2026-12-05 |
+| Host tests and firmware builds | Strict C++17 host tests, PlatformIO native tests, Python tool tests; Arduino-ESP32 3.3.11 and native ESP-IDF 5.5.5 builds for S2 and S3 | 2026-09-26 to 2026-10-11 audits |
+
+Still open on hardware: WP behaviour and the optional WP GPIO; bus captures,
+SCL rate, electrical timing and margins; ESP32-S2; other address straps and
+EEPROM families; recoverable and stuck-bus recovery; USB disconnect and
+injected transfer faults; shared-bus release during programming waits; the
+runner's 24-hour read-only soak; power-cut, retention and endurance
+qualification; the chip marking and an independent programmer dump. See
+[bench coverage](hardware-validation.md#bench-coverage).
+
+The tested firmware reported library version 1.0.0. Release 1.1.0 (commit
+170f988) differs from the soak firmware commit 4a333ff only in version metadata
+and documentation.
+
 ## Physical bench validation: 2026-12-05
 
-Second session on the 2026-12-04 board and chip (same supply, bus and six ACKs).
-It used the `tools/hil_bench.py` modes, so each step below is a recorded run
-with a `report.json` under the ignored `build-hil/` folder. Evidence is serial
-only; nothing was captured on the bus.
+Second session on the 2026-12-04 board and chip (same supply, bus and six ACKs),
+now with both examples. Each step except the manual checks below was a
+`tools/hil_bench.py` run with a `report.json` under the ignored `build-hil/`
+folder. Evidence is serial only; nothing was captured on the bus.
 
 | Item | Recorded value |
 | --- | --- |
-| Arduino firmware | `esp32s3dev`, Arduino-ESP32 3.3.11, 400 kHz build. Commit 0994280 for `bench` and `procedures`; 0994280 plus the `g_usb_print` change (committed as 8301361) for the timeout sweep and manual checks; 4a333ff for the soaks |
-| Native IDF firmware | `examples/esp_idf/basic` at commit 8301361, ESP-IDF 5.5.5, ESP32-S3, default 100 kHz. The native build reports its commit as `unknown`; the commit is the host checkout's |
+| Arduino firmware | `esp32s3dev`, Arduino-ESP32 3.3.11, 400 kHz build. Commit 0994280 for `bench` and `procedures`; 0994280 plus the `g_usb_print` change (committed as 8301361) for the timeout sweep and manual checks; 4a333ff for a read-only `bench` rerun and the soaks |
+| Native IDF firmware | `examples/esp_idf/basic` at commit 8301361, built with `idf.py` from ESP-IDF 5.5.5 for ESP32-S3, default 100 kHz. Native builds report their commit as `unknown`; the commit is the host checkout's |
 | Scratch window | the whole array (0..255); each completed run restored and compared it with `array-before.bin` |
 
 ### Bench, procedures and timeouts
 
 | Run | Arduino, 400 kHz | Native IDF, 100 kHz |
 | --- | --- | --- |
-| `bench`, read-only | 31 of 31 PASS, programming skipped | not run |
+| `bench`, read-only | 31 of 31 PASS, programming skipped; the same on 4a333ff before the soaks | not run |
 | `bench` with writes | 48 of 48 PASS | 48 of 48 PASS |
 | `procedures` | 70 of 70 PASS | 70 of 70 PASS |
-| `timeouts` | 1, 2, 3 and 5 ms: 30 of 30 selftests and a read stress each, health READY, 0 core logs on USB | 1, 2, 3, 5 and 10 ms: the same |
+| `timeouts` | 1, 2, 3 and 5 ms: each 30 of 30 selftests, a 1000-round read stress and a verified 256-byte fill; health READY; 0 core logs on USB | 1, 2, 3, 5 and 10 ms: the same |
 
 | Measure | Arduino, 400 kHz | Native IDF, 100 kHz |
 | --- | ---: | ---: |
@@ -38,18 +70,29 @@ page write comes after the 5 ms write cycle has ended, hence no busy polls.
 The timeout sweep confirms the rounding fix on both builds; it ran at 400 kHz
 and 100 kHz, not the 1 MHz where `timeout 1` failed on 2026-12-04.
 
+In `procedures`, reads from the absent address 0x55 failed as I2C_ERROR on both
+builds, while `begin` there reported I2C_NACK_ADDR. The native build passed
+ESP-IDF 5.5.5's code through as detail 259 (`ESP_ERR_INVALID_STATE`), the code
+the Arduino core logs for the same read, so this limit is not specific to the
+Arduino core. On the 0994280 Arduino firmware the same procedure printed four
+`[E][esp32-hal-i2c-ng.c:372]` core logs on the USB console. After the
+`g_usb_print` change, a repeat of the absent-address reads printed none, and
+neither did any later run.
+
 ### Interrupted restoration and page-write pointer
 
-An ad-hoc script on the Arduino build covered two items the tools do not:
+An ad-hoc script on the Arduino build covered two items the tools do not. It ran
+twice; its results are under `build-hil/` with the other runs.
 
-- **Interrupted restoration** (twice): with `job auto 0`, `rw_suite 0x40 64
+- **Interrupted restoration** (both runs): with `job auto 0`, `rw_suite 0x40 64
   confirm` was stepped until its restoration had issued a page write, then
   cancelled. The suite ended CANCELLED, the backup stayed retained with
   restore-required, no programming followed, other writes were refused with
   BUSY, and `restore confirm` returned the original bytes. The whole array then
   matched the pre-test read.
-- **Page-write pointer:** with a distinct pattern in 0x00..0x3F, each `write`
-  was followed by `current 2`. The bytes read back show where the chip's pointer
+- **Page-write pointer** (second run; the first used uniform data, which cannot
+  show the position): with a distinct pattern in 0x00..0x3F, each `write` was
+  followed by `current 2`. The bytes read back show where the chip's pointer
   was:
   - 3 bytes at 0x10: the read continued at 0x13, the byte after the last one
     written;
@@ -82,15 +125,16 @@ runs used the 4a333ff Arduino firmware with the whole array as the window:
 | Transport NACKs | not totalled | 1 213 925 = 1 203 749 busy polls + 10 176 empty scan addresses | 1 374 769 = 1 363 427 + 11 342 |
 | Checkpoints, each with the same six ACKs and no new driver-tracked failures | 86 | 96 | 107 |
 
-Run 1's transfers count to its last checkpoint. Runs 2 and 3 ran back to back
-and together cover 16 h 51 min with no failure; each restored the array and
-compared it with `array-before.bin`. Free heap was the same at the start and
-end of each run. The console sent 1.42 GB from boot to the end of run 3 with
+Run 1 stopped before its final counter check, so its transfers are counted
+from its first to its last checkpoint. Runs 2 and 3 ran back to back and
+together cover 16 h 51 min with no failure; each restored the array, compared
+it with `array-before.bin`, and ended with the free heap it started with
+(2 428 644 bytes). The console sent 1.42 GB from boot to the end of run 3 with
 `tx-dropped=0`; the since-boot write-timeout counter stayed at 1, set before
 the soaks.
 
 Run 1 found no EEPROM fault. One CLI transfer record reached the host with
-64 bytes missing from the middle of the line, and the runner rejects incomplete
+64 bytes missing from the middle of the line, and the tool rejects incomplete
 evidence:
 
 ```text
@@ -241,12 +285,13 @@ placement, so some pages received more), roughly 0.5% of the rated
     longest transaction plus one tick. At 100 kHz a 32-byte chunk alone takes
     about 3.2 ms.
   - The native IDF example runs a 100 Hz tick, where anything below 10 ms rounds
-    to zero ticks. It was not tested on hardware.
+    to zero ticks. It was not tested on hardware. (After the rounding fix, the
+    2026-12-05 bench passed 1, 2, 3, 5 and 10 ms on it at 100 kHz.)
   - The default 50 ms covers both builds.
 - **Read NACKs surface as generic errors on Arduino.** For an absent address,
   Arduino-ESP32 3.3.11's read path returned `ESP_ERR_INVALID_STATE`, the same
   code as a timeout, so the CLI reported I2C_ERROR. Probes and `begin` kept
-  I2C_NACK_ADDR.
+  I2C_NACK_ADDR. (On 2026-12-05 the native IDF example showed the same.)
 - **Core logs on the S3 Arduino console.** Arduino core errors such as
   `[E][esp32-hal-i2c-ng.c:372] ...` appeared in the middle of CLI output on the
   USB Serial/JTAG console.
@@ -260,36 +305,34 @@ placement, so some pages received more), roughly 0.5% of the rated
 - **Shared-bus ratings.** The TMP112A at 0x4B is rated to 400 kHz unless the
   controller first sends the high-speed master code, which the examples do not.
   At 800 kHz and 1 MHz the bus therefore ran above its rating, and the scans
-  addressed it. The 1 MHz
-  result applies to the EEPROM only.
+  addressed it. The 1 MHz result applies to the EEPROM only.
 - **Full rebuilds.** An upload right after a completed build restarted a full
   Arduino framework compile; a full build took about 10 minutes on this host.
   The build script appends build-time metadata defines to the global build
   environment.
 
 Follow-up: the examples now round I2C timeouts up to whole RTOS ticks, and the
-S3 Arduino example keeps core logs on UART0. The 2026-12-05 bench verified both
-on the Arduino S3 build; see [bus clock, timeout and board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
+S3 Arduino example keeps core logs on UART0. The 2026-12-05 bench verified the
+rounding on both S3 examples and the log routing on the Arduino one; see
+[bus clock, timeout and board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
 The build metadata defines now reach only project sources, so repeat builds
-reuse the framework: on 2026-12-04 a framework rebuild took 155 s and the
-following S3 build 41 s, recompiling only the four project files.
+reuse the framework: on 2026-12-04 a framework rebuild took 152 s and the
+following S3 build 39 s (as PlatformIO reported them), recompiling only the four
+project files.
 
 Not covered: WP behavior, interrupting a restoration, electrical timing and
 margins, power-cut, retention, endurance qualification, USB disconnect,
 stuck-bus recovery, ESP32-S2, the native ESP-IDF example on hardware and other
-address straps.
+address straps. The 2026-12-05 session later covered interrupting a restoration
+and the native ESP-IDF example on the S3.
 
 The benchmark, procedure, timeout and soak drivers were ad-hoc host scripts
-that issued only documented CLI commands. The scripts, their logs and the runner
-reports are local ignored artifacts under `build-hil/`; the soak kept aggregate
-results and events, not a full transcript. Clock variants were built without
-editing files:
-
-```powershell
-$env:PLATFORMIO_BUILD_DIR = "$PWD\build-freq-1m"
-$env:PLATFORMIO_BUILD_SRC_FLAGS = "-DEEPROM24CXX_I2C_FREQUENCY_HZ=1000000"
-.\scripts\pio.cmd run -e esp32s3dev
-```
+that issued only documented CLI commands; they became `tools/hil_bench.py` in
+commit 0994280. The scripts, their logs and the runner reports are local ignored
+artifacts under `build-hil/`; the soak kept aggregate results and events, not a
+full transcript. Clock variants were built without editing files, with a
+separate build directory and a source-only define, as shown in the
+[board notes](hardware-validation.md#bus-clock-timeout-and-board-notes).
 
 ## Python HIL re-audit: 2026-10-11
 
@@ -443,11 +486,12 @@ is documented in [integration](integration.md#fieldcore-node-integration).
 Validated on 2026-09-26 after the [sibling-library audit](audit-2026-09-26.md)
 and fixes. No board was flashed and no physical EEPROM/WP result is claimed.
 
-## Host and package checks
+### Host and package checks
 
 - GCC 15.1.0, C++17, CMake/Ninja: core and shared CLI compile with
   `-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror`.
 - CTest: all four executables pass (core, shared CLI, transport and field helpers).
+  CTest has since grown to nine entries; see the 2026-10-11 sections.
   The core has 24 regression groups; the CLI suite exercises command processing
   against an EEPROM model, transport tests exercise the firmware helpers, and
   field helpers exercise typed storage, CRC, update and bounded blocking waits.
@@ -532,7 +576,7 @@ enable, explicit setup/hold settling, level mismatch, failed GPIO setup and
 unavailable control after failed initialization. These tests do not emulate
 electrical bus timing or prove SDK/controller behavior on hardware.
 
-## Firmware builds
+### Firmware builds
 
 The repository wrapper uses the existing VS Code-managed PlatformIO Core. The
 platform is pinned to pioarduino Espressif32 55.03.311. Both examples use a 4 MB
@@ -552,7 +596,9 @@ Commands:
 
 These are full native ESP-IDF component/application builds, not an Arduino
 compatibility build or syntax-only check. The separate `idf.py` front end was
-not run locally. The successful GitHub run linked above passed native IDF 5.3.2,
+not run locally (`idf.py` with ESP-IDF 5.5.5 later built the native firmware
+for the 2026-12-05 bench).
+The successful GitHub run linked above passed native IDF 5.3.2,
 5.5.1 and 6.0.1 on both targets, both Arduino builds, native sanitizer tests and
 package validation. After the second review's edits, local S2/S3 Arduino 3.3.11
 and native IDF 5.5.5 builds pass again. The new revision's complete Linux/SDK

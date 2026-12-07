@@ -26,14 +26,41 @@ From the repository root, with the existing managed PlatformIO installation:
 ```
 
 The first command builds Arduino examples; the second builds native ESP-IDF.
-Both configurations use a 4 MB firmware flash layout.
-The native example also supports `idf.py` from `esp_idf/basic`. Both use 115200
-baud where applicable. S3 uses direct USB Serial/JTAG, Arduino S2 uses TinyUSB
-CDC, and native S2 uses UART0 through a USB-UART adapter. Arduino S2 requires
-DTR asserted; the other examples default to DTR/RTS deasserted. See the
+Both configurations use a 4 MB firmware flash layout. The Arduino example
+requires Arduino-ESP32 3.3.11 or newer (the pinned pioarduino platform provides
+it). The native example also supports `idf.py` (ESP-IDF 5.3 or newer) from
+`esp_idf/basic`:
+
+```sh
+idf.py -C examples/esp_idf/basic set-target esp32s3 build
+```
+
+Root PlatformIO builds run `scripts/generate_version.py` as `pre:` and `post:`
+extra scripts, so `version` reports the library version, commit and build time;
+only project sources are recompiled when that metadata changes. The native IDF
+example, built through PlatformIO or `idf.py`, reports the commit and build time
+as `unknown`.
+
+Bus pins, clock, timeout, WP pin and the native S2 UART pins are build defines
+in `common/BoardConfig.h` (`EEPROM24CXX_I2C_SDA`, default GPIO8;
+`EEPROM24CXX_I2C_SCL`, GPIO9; `EEPROM24CXX_I2C_FREQUENCY_HZ`, 100000;
+`EEPROM24CXX_I2C_TIMEOUT_MS`, 50; `EEPROM24CXX_WP_PIN`, -1 for none;
+`EEPROM24CXX_SERIAL_TX`/`_RX`, GPIO43/44). Select a clock that every device on
+the bus supports.
+
+Both use 115200 baud where applicable. S3 uses direct USB Serial/JTAG, Arduino
+S2 uses TinyUSB CDC, and native S2 uses UART0 through a USB-UART adapter.
+Arduino S2 requires DTR asserted; the other examples default to DTR/RTS
+deasserted. See the
 [USB settings and long-run procedure](../docs/hardware-validation.md#usb-and-console-settings)
 before opening a port. Existing native build directories must regenerate their
 generated sdkconfig when changing the console defaults.
+
+On the ESP32-S3 Arduino example, ROM printf output, which carries Arduino core
+logs such as `[E][esp32-hal-i2c-ng.c:...]`, early SDK logs and watchdog or
+brownout messages, goes to UART0 TX (GPIO43), not to the USB console. Attach a
+USB-serial adapter to GPIO43 to see it. Panic output still reaches USB, and SDK
+`ESP_LOG` output still uses the SDK console.
 
 The Arduino loop is the only owner of Wire and the driver. In native IDF,
 `app_main` alone owns the driver, I2C and console polling.
@@ -44,6 +71,23 @@ Both adapters provide the driver's clock hook and the CLI platform clock in
 the same domain. Every CLI tick performs at most one core transaction; scanning
 also checks one address per tick. Commands and buffers are fixed-size, malformed
 or overlong input is rejected, and active jobs retain their input buffers.
+
+To try commands without hardware, the CTest build (`-DEEPROM24CXX_BUILD_TESTS=ON`)
+produces `eeprom24cxx_cli_host`, which runs this CLI from standard input against
+a modeled EEPROM. It is a test fixture; its results are not hardware evidence.
+
+## Flash
+
+Flash with PlatformIO, for example
+`.\scripts\pio.cmd run -e esp32s3dev -t upload --upload-port COM5`, or with
+`idf.py -C examples/esp_idf/basic -p COM5 flash`. The repository's
+`tools/hil_flash.py` writes an image with esptool on an explicit port. If a
+board stays silent after flashing and its ROM banner shows
+`boot:0x0 (DOWNLOAD(USB/UART0))`, the USB reset entered download mode; flash
+again with esptool's `--after watchdog_reset`. Arduino S2 disables USB reboot
+requests at runtime, so reflashing it may need the board's manual BOOT/RESET
+sequence. See the
+[board notes](../docs/hardware-validation.md#bus-clock-timeout-and-board-notes).
 
 ## Read-only session
 
@@ -67,6 +111,8 @@ stop
 `read`/`dump`/`hexdump` print a hex+ASCII view, default 16 bytes. `text` prints
 escaped ASCII, default 64 bytes, so EEPROM contents cannot inject terminal escape
 sequences. Both accept any nonempty range within the configured capacity.
+`readbyte <addr>` reads exactly one byte. `verify <addr> <byte...>` reads back
+1..32 bytes and compares them with the given values; it never writes.
 `strings [addr N [minLen]]` finds printable ASCII runs, including those crossing
 bank or buffer boundaries; no arguments scans the whole configured chip. The
 minimum length defaults to 4 and accepts 1..64. `crc <addr> <N>` computes
@@ -88,7 +134,8 @@ address uniqueness, testing WP or exercising programming. `stress [N [interval_m
 performs 1..10000 read-only rounds, default 100. Each round reads the same
 up-to-16-byte window twice and compares the bytes, then advances across the
 configured array and wraps. The interval is 1..60000 ms, default 10, measured
-after completion. `verbose on` enables transfer reports. Failures are always
+after completion. `verbose on` prints every stress round's transfer report and
+lists absent scan addresses. Failures are always
 reported and count toward the finite limit; a mismatch fails the CLI session
 without rewriting the successful physical read evidence. Paired equality cannot
 prove the original contents or detect consistent aliasing; the host runner
@@ -135,8 +182,9 @@ physical identity. The base address must leave the selected model's bank bits
 clear. Use the core's custom geometry API for other confirmed layouts.
 `settings` distinguishes staged geometry from the active binding and includes
 transport limits, ACK-poll availability, clock availability and the offline
-threshold. `addr`, `model` and `timeout` without arguments are cached queries,
-available even while an operation runs.
+threshold. `addr`, `model`, `timeout`, `offline`, `limits`, `writecycle` and
+`ackpoll` without arguments print the cached settings (`model` also lists the
+profiles), even while an operation runs.
 `init [addr]`/`begin [addr]` optionally select a valid base address, bind and
 perform one tracked presence check. Invalid configurations preserve the previous
 binding. `offline [0..255]` stages the passive failure threshold while ended;
@@ -193,7 +241,9 @@ are rejected. A single catalogue supplies all help views.
 
 The common aliases are `help`/`?`, `version`/`ver`, `init`/`begin`,
 `end`/`unbind`, `cfg`/`settings`/`snapshot`, `drv`/`health`/`state`/`online`,
-`progress`/`status`/`job`/`result` and `stop`/`cancel`. `bind` performs no transaction;
+`progress`/`status`/`job`/`result` and `stop`/`cancel`. Memory and diagnostic
+aliases are `read`/`dump`/`hexdump`, `current`/`cur`, `selftest`/`selfcheck`,
+`discover`/`detect` and `geometry`/`timing`. `bind` performs no transaction;
 `init`/`begin` and `recover` perform one tracked presence check. Bare `probe`
 performs an untracked driver presence check. `probe <0x50..0x57>` uses the
 application's address-only callback without changing binding or pointer knowledge.
@@ -259,8 +309,10 @@ from an ACK. Setting WP is rejected while work or a physical write cycle is
 pending. Both ESP32 adapters wait 5 us before and after WP changes to satisfy
 the Zetta setup/hold limits. Failed initialization does not enable WP control.
 `iface_reset` explicitly invokes application bus recovery while idle
-and settled, invalidates pointer knowledge and waits the selected maximum write
-time plus one millisecond before allowing more bus work. This extra wait applies
+and settled, and requires a clock. A bound driver is then rebound, which
+invalidates pointer knowledge and resets passive health. The CLI waits the
+selected write-cycle time (preset or longer override) plus one millisecond
+before allowing more bus work. This extra wait applies
 even after a failed recovery callback because an emitted STOP can start a write
 cycle. `end`/`stop` cannot bypass that wait. Unsupported adapters report
 `UNSUPPORTED`; recovery is never an automatic response to an ordinary failure.
@@ -283,15 +335,20 @@ read 16 3
 ```
 
 `write`/`writebyte` report transport acceptance and write-cycle completion;
-`wverify` also reads back the requested range. `fill <addr> <value> <len>` and
-`fillverify` apply the equivalent operation over a range without allocating a
-range-sized buffer. Input numbers are decimal or `0x` hexadecimal.
-`update <addr> <byte...>` first compares each physical page chunk and skips
-unchanged chunks; `uverify` additionally verifies changed chunks. Update output
-separates compared/skipped bytes from accepted/completed bytes. These commands
-are still explicit mutation paths: changed chunks consume write endurance.
+`wverify` also reads back the requested range. `write`, `wverify`, `verify`,
+`update` and `uverify` take 1..32 data bytes; `writebyte` takes exactly one.
+`fill <addr> <value> <len>` and `fillverify` apply the equivalent operation over
+a nonempty range without allocating a range-sized buffer. Input numbers are
+decimal or `0x` hexadecimal. `update <addr> <byte...>` first compares each
+bounded page chunk and skips unchanged chunks; `uverify` then reads back the
+whole range, including skipped chunks. Update output separates compared/skipped
+bytes from accepted/completed bytes. These commands are still explicit mutation
+paths: changed chunks consume write endurance. Programming commands require a
+clock and are rejected while a scratch backup awaits restoration.
 
-The driver splits programming at page and bank boundaries. Completion prints
+The driver splits programming at page and bank boundaries and at the adapter's
+transaction limit, which includes the pointer bytes: 32 bytes on Arduino Wire,
+128 on native IDF, or less after `limits`. Completion prints
 accepted/completed/verified byte counts and commit evidence. WP may suppress
 storage even when a write ACKs, so an unverified successful write is not proof
 that data changed. A verification mismatch reports the first observed differing
@@ -313,7 +370,8 @@ application above this driver.
 Scratch tests require a caller-selected region and the literal final token
 `confirm`. They consume EEPROM endurance. A fixed 256-byte RAM backup preserves
 the selected region while the test is running; neighboring bytes are never
-included in a restoration write. The whole range must fit the selected chip.
+included in a restoration write. `<len>` is 1..256 bytes (`typed_demo` always
+uses 28), and the whole range must fit the selected chip.
 
 | Command | Primary operation before restoration |
 | --- | --- |
@@ -367,5 +425,6 @@ readback. This RAM backup does not survive reboot or power loss; these examples
 are diagnostic tests, not transactional persistent storage.
 
 See [validation results](../docs/validation.md) for actual build coverage and
+the recorded bench sessions, and
 [hardware validation](../docs/hardware-validation.md) for the serial runner,
-manual fault procedures and remaining bench work.
+bench tools, manual fault procedures and remaining bench work.

@@ -6,6 +6,34 @@ The application creates and owns the bus, pins, speed, WP pin, serialization,
 timeouts and recovery policy. Driver instances and their physical devices must
 have one serialized owner; methods are not ISR-safe or reentrant.
 
+## Configuration
+
+`bind()` copies `Config`. Callback contexts stay application-owned and must
+remain valid until `end()` or a successful replacement `bind()`.
+
+| Field | Default | Meaning and accepted range |
+| --- | --- | --- |
+| `i2cWrite` | `nullptr` | Required. Pointer byte(s), data, STOP |
+| `i2cWriteRead` | `nullptr` | Required. Pointer write, repeated START, read, STOP; a pure read when TX is null/zero and current reads are enabled |
+| `i2cProbe` | `nullptr` | Optional address-only SLA+W/ACK/STOP; enables ACK polling and is the presence check when set |
+| `i2cUser` | `nullptr` | Context passed to the three I2C callbacks |
+| `nowMs`, `timeUser` | `nullptr` | Optional wrapping millisecond clock and its context; required for nonzero logical deadlines and `BlockingMemory` |
+| `i2cAddress` | `0x50` | Strapped base address, `0x50..0x57`, with the preset's bank bits clear |
+| `i2cTimeoutMs` | 50 | Per-callback timeout passed to the callbacks, 1..1000 ms |
+| `maxTxBytes` | 128 | Largest write transaction including pointer bytes; must exceed the pointer width |
+| `maxRxBytes` | 128 | Largest read payload, at least 1 |
+| `variant` | `ZETTA_ZD24C02B` | A [preset](integration.md#presets-and-custom-geometry), or `CUSTOM` |
+| `customGeometry` | Zetta layout | Used only with `DeviceVariant::CUSTOM` |
+| `writeCycleMs` | 0 | 0 uses the preset tWR; otherwise at least the preset tWR and at most 1000 ms |
+| `offlineThreshold` | 0 | Consecutive tracked failures that report OFFLINE; 0 disables OFFLINE |
+| `supportsCurrentAddressRead` | `false` | Opt in only if `i2cWriteRead` implements pure reads |
+
+Whatever the limits, one write chunk carries at most 128 data bytes
+(`cmd::MAX_WRITE_DATA_BYTES`) and one read chunk at most 128 bytes
+(`cmd::MAX_READ_CHUNK`). An invalid configuration returns INVALID_CONFIG and
+leaves any existing binding unchanged. `bind()` returns BUSY while a transfer,
+an unconsumed result or a physical write cycle is pending.
+
 ## Transport
 
 `i2cWrite` transfers pointer byte(s) followed by data and STOP. `i2cWriteRead`
@@ -56,7 +84,10 @@ before bus traffic rather than silently wrapping at the chip's capacity.
 identification. `begin()` is a compatibility bind plus one tracked presence
 operation. `probe()` checks reachability without driver-health effects;
 `recover()` performs a tracked presence check and does not reset the device,
-replay a write or repair the bus.
+replay a write or repair the bus. A presence check uses `i2cProbe` when it is
+set; otherwise it reads one byte at offset 0 and invalidates pointer knowledge.
+A failed `begin()` presence check keeps the valid binding so the owner can
+diagnose or recover later.
 
 `init()` aliases `begin()` and `unbind()` aliases `end()`. Direct synchronous
 `readByte`, `readOnce`, `read` and `readCurrentAddress` reject active work, retained
@@ -117,7 +148,7 @@ expire by time alone. `end()` releases callback contexts and retains the termina
 result for consumption. Do not destroy/recreate a driver or access the same chip
 through another instance to bypass a pending write cycle.
 
-## Results and health
+## Results
 
 | Field | Meaning |
 | --- | --- |
@@ -168,6 +199,35 @@ settle, make the bus usable through application policy, and explicitly admit a
 new verification request if desired. This keeps failed-write evidence available
 while giving the owner control of readback timing.
 
+## Status codes
+
+Operations return a `Status` with an `Err` code, a numeric `detail` and a
+static message. `errorName()`/`toString()` give the symbolic name.
+
+| `Err` | Produced when |
+| --- | --- |
+| OK | Success; for `start*`/`request*`, admission only |
+| IN_PROGRESS | `poll()` returned while the operation continues |
+| NOT_INITIALIZED | No binding |
+| INVALID_CONFIG | Bind validation failed; a nonzero deadline without `nowMs`; `BlockingMemory` without a clock or wait callback |
+| INVALID_PARAM | Null buffer, owner request ID outside `1..0x7FFFFFFF`, deadline of 2^31 ms or more, `readOnce` not fitting one transaction, unknown or invalidated current pointer |
+| ADDRESS_OUT_OF_RANGE | Range beyond the selected capacity, or a current read crossing a bank |
+| BUSY | Active work, an unconsumed result, a pending write cycle or a mismatched request ID; `detail` is a `BusyDetail`: TRANSFER_ACTIVE (2), RESULT_PENDING (7), REQUEST_ID_MISMATCH (8), WRITE_CYCLE (10) |
+| NO_RESULT | Nothing to poll, cancel, time out or take |
+| CANCELLED | `cancel()`/`cancelTransfer()`, or `end()` during active work |
+| TIMEOUT | Logical or owner deadline (`timeoutMs`, `timeoutTransfer()`); not a bus timeout |
+| VERIFY_MISMATCH | Readback differs; `detail` is the request-relative offset |
+| UNSUPPORTED | Current-address read without `supportsCurrentAddressRead` |
+| I2C_NACK_ADDR, I2C_NACK_DATA, I2C_NACK | Transport NACK_ADDRESS, NACK_DATA, NACK_UNSPECIFIED |
+| I2C_TIMEOUT | Transport TIMEOUT (callback or controller) |
+| I2C_BUS | Transport BUS_ERROR |
+| I2C_ERROR | Transport IO_ERROR, an unknown code, or completion counts that differ from the request |
+| WRITE_PROTECTED | Reserved; the driver never returns it, because an ACK or a mismatch cannot establish the WP state |
+
+For the I2C codes, `detail` carries the callback's `TransportResult::detail`.
+
+## Health and diagnostics
+
 Health is passive transport telemetry: UNINIT, READY, DEGRADED and OFFLINE.
 OFFLINE never suppresses explicit owner work. Counters saturate; successful tracked
 transport clears consecutive failures. Validation, cancellation, logical deadline
@@ -181,9 +241,17 @@ timestamp and last-error getters are bus-silent. `isOnline()` follows MB85RC's
 binding shorthand, including DEGRADED/OFFLINE; use `state()` to assess health.
 Both successful bind and end reset per-binding health. `lastError` remains the
 last tracked fault after subsequent successes, while the failure streak resets.
-`capacityBytes()`, `maxAddress()`, `maxWriteDataBytes()` and
-`maxReadDataBytes()` return zero when unbound; snapshot geometry fields are
-meaningful as a selected layout only when `bound` is true.
+`capacityBytes()`, `maxAddress()`, `maxWriteDataBytes()`, `maxReadDataBytes()`,
+`pageSizeBytes()` and `pageRemaining(address)` return zero when unbound, and
+`variantName()` returns `unbound`; snapshot geometry fields are meaningful as a
+selected layout only when `bound` is true. `currentAddressKnown()` and
+`currentAddress()` report pointer knowledge. `isTransferBusy()`,
+`transferSnapshot()`, `getTransferStatus()` and `getTransferProgress()` (NO_RESULT
+when idle) inspect the active or retained transfer without consuming it. All of
+these are bus-silent. The free functions `geometryFor()`, `variantName()`,
+`errorName()`, `transportCodeName()`, `writeCommitName()`, `driverStateName()`,
+`transferKindName()`, `transferStateName()` and the `toString()` overloads
+return preset layouts and static names for diagnostics.
 
 ## Family and platform boundaries
 
@@ -195,6 +263,39 @@ pins. The 1-Mbit Microchip 24LC1025 and ST M24M01-R/-DF use different bank bits 
 pages; the ST profile does not cover M24M01E-F. Microchip 24LC1025 requires its
 physical A2 pin tied high while the software base address leaves bank bit 2
 clear. Select the exact layout or provide validated custom geometry.
+
+### Presets and custom geometry
+
+| `DeviceVariant` | CLI `model` | Bytes | Page | Pointer bytes | Bank bits (shift) | Legal base addresses |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| `ZETTA_ZD24C02B` (default) | `zetta` | 256 | 8 | 1 | none | 0x50..0x57 |
+| `C01` | `24c01` | 128 | 8 | 1 | none | 0x50..0x57 |
+| `C02` | `24c02` | 256 | 8 | 1 | none | 0x50..0x57 |
+| `C04` | `24c04` | 512 | 16 | 1 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
+| `C08` | `24c08` | 1,024 | 16 | 1 | 2 (0) | 0x50, 0x54 |
+| `C16` | `24c16` | 2,048 | 16 | 1 | 3 (0) | 0x50 |
+| `C32` | `24c32` | 4,096 | 32 | 2 | none | 0x50..0x57 |
+| `C64` | `24c64` | 8,192 | 32 | 2 | none | 0x50..0x57 |
+| `C128` | `24c128` | 16,384 | 64 | 2 | none | 0x50..0x57 |
+| `C256` | `24c256` | 32,768 | 64 | 2 | none | 0x50..0x57 |
+| `C512` | `24c512` | 65,536 | 128 | 2 | none | 0x50..0x57 |
+| `MICROCHIP_24LC1025` | `24lc1025` | 131,072 | 128 | 2 | 1 (2) | 0x50..0x53 |
+| `ST_M24M01` | `m24m01` | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
+
+Every preset uses a 5 ms tWR; raise `Config::writeCycleMs` if the fitted part
+needs longer. A smaller preset page remains safe on a part whose page size it
+divides (for example the 8-byte `C02` page on a 16-byte-page 24C02), at the cost
+of more write cycles. `C02` has the Zetta geometry but uses the generic pointer
+tracking described in the [field helper guide](field-helpers.md#current-address-reads).
+The CLI `model`/`variants` command prints the same values.
+
+For other confirmed layouts, set `variant = DeviceVariant::CUSTOM` and fill
+`Config::customGeometry`. `bind()` accepts it only when capacity and page size
+are powers of two, the page fits within capacity and within one bank (256 bytes
+for one pointer byte, 64 KiB for two), `bankAddressBits` is 0..3,
+`bankAddressShift` is 0..2 with their sum at most 3, the capacity needs exactly
+2^`bankAddressBits` banks, and `writeCycleMs` is 1..1000. Validation cannot
+confirm that the geometry matches the fitted chip.
 
 The common driver covers the main EEPROM array. Vendor-specific identification,
 lockable pages, security registers, proprietary reset and high-speed protocols
@@ -269,4 +370,7 @@ short TX buffer is discarded without sending memory data and disables the
 adapter until application reinitialization; the driver cannot repair framework
 state. The native IDF adapter keeps ordinary NACKs unspecified when the SDK
 cannot prove the failing byte. Only an address-only probe can establish the
-address NACK used for expected EEPROM busy polling.
+address NACK used for expected EEPROM busy polling. On the 2026-12-05 bench,
+ESP-IDF 5.5.5 returned `ESP_ERR_INVALID_STATE` for a read from an absent
+address, so both examples report that case as I2C_ERROR; probes and `begin`
+report I2C_NACK_ADDR.

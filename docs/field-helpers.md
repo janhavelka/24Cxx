@@ -7,14 +7,21 @@ Page references are PDF pages, not the inconsistent printed labels.
 
 | Chip function | Library/API support | Shared example CLI |
 | --- | --- | --- |
-| Byte, partial-page and page writes (pp. 7-8) | `startWrite`/`requestWrite`, page/bank/transport splitting; blocking `writeByte`, `writeOnce`, `write` | `write`, `wverify`, `fill`, `fillverify`, explicit scratch tests |
+| Byte, partial-page and page writes (pp. 7-8) | `startWrite`/`requestWrite`, page/bank/transport splitting; blocking `writeByte`, `writeOnce`, `write` | `write`, `writebyte`, `wverify`, `fill`, `fillverify`, `update`, `uverify`, explicit scratch tests |
 | ACK polling after STOP (p. 8) | Optional address-only probe; bounded write-cycle state and conservative timed fallback | All programming commands use the driver scheduler; `ackpoll`, `writecycle`, `job step` expose both paths |
-| Random and sequential reads (pp. 9-10) | Cooperative and synchronous addressed reads | `read`, `dump`, `text`, `strings`, `crc`, `watch`, full-array `selftest` |
+| Random and sequential reads (pp. 9-10) | Cooperative and synchronous addressed reads | `read`/`dump`, `readbyte`, `text`, `strings`, `crc`, `verify`, `watch`, full-array `selftest` |
 | Current-address reads (p. 9) | `startCurrentRead`/`requestCurrentRead`, `readCurrentAddress`; explicit transport capability and known pointer required | `current`/`cur` after seeding a known pointer |
 | Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling; verified operations detect suppressed writes | Optional `wp`, `wp 0`, `wp 1`; configured example WP starts high |
 | Standby (p. 4) | Automatic after STOP/programming; no software sleep instruction | No extra command is needed |
 | Protocol recovery (p. 4) | Up to nine clocks, SDA high with SCL high, then START; application adds STOP to return idle and invalidates the pointer | Explicit `iface_reset`, followed by a conservative programming wait |
 | Address pins and bus rate (pp. 2, 6, 13) | Validated base address and geometry; application configures bus clock | `init [address]`, `bus`, model/settings diagnostics; board clock configuration |
+
+On hardware, the 2026-12-04 and 2026-12-05 bench sessions exercised byte and
+page writes, ACK polling, random, sequential and current-address reads
+(including the array wrap and the page-write pointer) and `iface_reset` on an
+idle bus, using serial evidence only. WP, standby, electrical timing and
+recovery of a stuck bus remain untested; see
+[validation results](validation.md).
 
 The chip has no identity register, register map, erase opcode or software lock.
 Filling with `0xFF` is ordinary programming and consumes endurance. Other vendors'
@@ -67,10 +74,15 @@ EEPROM24Cxx::Status programCounter(uint32_t value) {
 ```
 
 Bind or begin `device` with the application callbacks before calling this
-explicit programming function. The facade offers `read`, `write`, `fill`,
-`verify`, `writeVerify`, `fillVerify`, `update`, byte methods, and single-chunk
-`readOnce`/`writeOnce`/`verifyOnce`. Its default deadline is 1000 ms; pass a
-positive deadline below 2^31 ms suited to the range. Each admitted memory call
+explicit programming function; the facade's `bind`, `begin`/`init` and `end`
+forward to the driver, and `driver()` returns it. The facade offers `read`,
+`write`, `fill`, `verify`, `writeVerify`, `fillVerify`, `update`,
+`readCurrentAddress`, the byte methods `readByte`, `writeByte` and
+`updateByte`, and single-chunk `readOnce`/`writeOnce`/`verifyOnce`, which reject
+a range needing more than one bank-local transport transaction (`writeOnce`
+also within one page). Its default deadline is
+`BlockingMemory::DEFAULT_TIMEOUT_MS` (1000 ms); pass a positive deadline below
+2^31 ms suited to the range. Each admitted memory call
 finishes and consumes its own result before returning, releasing borrowed buffers on failure
 as well as success. `lastResult()` retains accepted/completed/verified bytes and
 phase statuses. Preflight failures do not replace that evidence.
@@ -93,11 +105,16 @@ IEEE binary32/binary64. Methods encode defined byte layouts, not native struct
 padding. Plain typed writes complete the programming wait; use explicit
 verified operations when proof of stored content is required.
 
-`MemoryHelpers.h` contains allocation-free codecs, `fitsRange`, `pageStart`,
-`pageRemaining`, `bankRemaining`, and CRC-32/ISO-HDLC. Streaming CRC starts with
-`0xFFFFFFFF`, calls `crc32Update` for each chunk, and XORs the final state with
-`0xFFFFFFFF`. `BlockingMemory::crc32` streams a full range through fixed storage
-under one overall deadline and updates its output only on complete success.
+`MemoryHelpers.h` (namespace `EEPROM24Cxx::memory`) is header-only and needs no
+driver. It contains allocation-free `encode*`/`decode*` codecs for `Uint16`,
+`Uint32` and `Uint64` in `Le` and `Be` order, `Int32Le`, `Int64Le`, `FloatLe`
+and `DoubleLe`; the geometry helpers `fitsRange`, `pageStart`, `pageRemaining`
+and `bankRemaining`; and CRC-32/ISO-HDLC through `crc32(data, length)` or
+`crc32Update`. Streaming CRC starts with `0xFFFFFFFF`, calls `crc32Update` for
+each chunk, and XORs the final state with `0xFFFFFFFF`. CRC32 detects errors; it
+is not a security measure. `BlockingMemory::crc32` streams a full range through
+fixed storage under one overall deadline and updates its output only on
+complete success.
 Its `lastResult()` describes the most recent read chunk; the returned Status
 also accounts for the overall deadline.
 
@@ -143,3 +160,9 @@ pointer-changing fallback probes invalidate the pointer; a rejected bind leaves
 the previous binding and pointer intact. Call `invalidateCurrentAddress()` after
 external bus access or physical recovery. This also discards a pending write's
 candidate pointer without discarding its write-cycle barrier.
+
+The 2026-12-05 bench session checked the Zetta tracking on hardware: after each
+write, the next pure read continued after the last byte written, rolled to the
+start of the same page after the page's last byte, and followed the last of the
+driver's split page writes. See
+[validation results](validation.md#interrupted-restoration-and-page-write-pointer).

@@ -65,6 +65,8 @@ The following are representative geometries, **not a universal guarantee for eve
 | ZD24C1MA / ST M24M01-R/DF | 131,072 | 256 | 2, MSB first | **bit 0 = offset bit 16** |
 | Microchip 24AA/LC/FC1025 | 131,072 | 128 | 2, MSB first | **bit 2 = offset bit 16** |
 
+The driver's presets are listed in the [integration guide](../integration.md#presets-and-custom-geometry). They use one layout per density, so a generic preset can have a smaller page than the table above (the `C02` preset uses 8-byte pages); a smaller page is safe only where it divides the physical page size. There is no ZD24C1MA preset: its layout matches the ST M24M01 preset, but select it only after checking the fitted part's datasheet.
+
 The [ZD24C1MA addressing figure](datasheets/zetta-zd24c1ma-page7.png) was visually checked. Microchip 24XX1025 has an additional A2-pin wiring requirement (tie high) and cannot sequentially read across its 64-KiB halves. Its bank layout must remain separate from the Zetta layout.
 
 ST M24M01-R/DF has E2 and E1 chip-enable inputs: valid base addresses are `0x50`, `0x52`, `0x54`, `0x56`; 7-bit address bit 1 is E1, not reserved. See [ST DocID12943 Rev.14, table 2](https://www.st.com/resource/en/datasheet/m24m01-r.pdf). Do not treat the newer configurable-address M24M01E-F as the same reviewed variant. Microchip 24LC1025 instead uses bases `0x50` through `0x53`; its physical A2-high requirement does not imply setting software address bit 2 (the bank bit) in the base address.

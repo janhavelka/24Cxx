@@ -70,22 +70,48 @@ Writes are split at page/bank/transport limits and never automatically replayed.
 After a failed or cancelled write, inspect accepted/completed/verified byte
 counts and write-commit evidence before deciding what to do next.
 
-The [chip coverage and field helper guide](docs/field-helpers.md) maps the exact
-chip's functions to APIs and CLI commands, including synchronous typed access.
-See the [CLI command reference](examples/README.md) for comprehensive bench tests.
-The [hardware procedure](docs/hardware-validation.md) includes the read-only
-runner, timed soak (`--soak-hours 24`), explicit scratch campaign and S2/S3 USB
-settings. Start with `help quickstart`, `help detection` or `help tests`; `console`
-reports transport and loss telemetry. Arduino S2 serial sessions require DTR=1
-(`--dtr 1` in the runner).
-The Python runner also offers a read-only rejection matrix (`--include-guards`),
-firmware expectations and heap limits, with checkpointed JSON/Markdown reports
-and host provenance. Use `--require-run` when automation requires execution.
+| Header | Contents |
+| --- | --- |
+| `EEPROM24Cxx/EEPROM24Cxx.h` | Cooperative driver `EEPROM24Cxx::EEPROM24Cxx` and `SettingsSnapshot`; includes every header below except `BlockingMemory.h` and `MemoryHelpers.h` |
+| `EEPROM24Cxx/Config.h` | `Config`, callback signatures, timeout and transport limits |
+| `EEPROM24Cxx/Types.h` | `DeviceVariant`, `Geometry`, `TransportResult`, `TransferResult`, state enums and name functions |
+| `EEPROM24Cxx/Status.h` | `Status`, `Err`, `BusyDetail` |
+| `EEPROM24Cxx/Version.h` | Generated version constants and build metadata |
+| `EEPROM24Cxx/BlockingMemory.h` | Optional synchronous facade and typed reads/writes (compiled from `src/BlockingMemory.cpp`) |
+| `EEPROM24Cxx/MemoryHelpers.h` | Header-only endian/IEEE codecs, range/page helpers and CRC32 |
+| `EEPROM24Cxx/CommandTable.h` | Address range, chunk and timing constants in `EEPROM24Cxx::cmd` |
 
 Read the [ownership and completion contract](docs/integration.md) before writing
-an adapter. WP-high may acknowledge a write while preserving old contents;
-only readback proves the requested data is present. There is no general device
-ID, capacity-detection command, register map or erase instruction.
+an adapter; it also lists `Config` defaults, the device presets and status codes.
+WP-high may acknowledge a write while preserving old contents; only readback
+proves the requested data is present. There is no general device ID,
+capacity-detection command, register map or erase instruction.
+
+The [chip coverage and field helper guide](docs/field-helpers.md) maps the exact
+chip's functions to APIs and CLI commands, including the blocking facade, typed
+storage, wear-saving updates and current-address reads.
+
+## Example CLI and bench tools
+
+See the [CLI command reference](examples/README.md) for building, flashing and
+using the shared Arduino/native ESP-IDF diagnostic CLI. Start with
+`help quickstart`, `help detection` or `help tests`; `console` reports transport
+and loss telemetry. Arduino S2 serial sessions require DTR=1 (`--dtr 1` in the
+host tools).
+
+The [hardware procedure](docs/hardware-validation.md) describes the host tools
+in `tools/`, which are repository-only and not part of the release package:
+
+- `tools/hil_runner.py`: serial qualification runner with a read-only default
+  campaign, optional rejection matrix (`--include-guards`), firmware
+  expectations, heap limits, an explicit scratch campaign (`--allow-write`) and
+  a timed read-only soak (`--soak-hours 24`). Reports are checkpointed
+  JSON/Markdown with host provenance; `--require-run` makes a dry run fail
+  automation.
+- `tools/hil_bench.py`: `bench`, `procedures`, `soak` and `timeouts` modes for
+  longer bench sessions, with the same programming opt-in.
+- `tools/hil_flash.py`: writes an image with esptool on an explicit port,
+  optionally with `--after watchdog_reset`.
 
 ## Build and test
 
@@ -98,7 +124,9 @@ python tools/check_reference_archive.py
 ```
 
 Host tests require Python 3.10 or newer; they use only its standard library.
-The live serial runner separately requires `pyserial`.
+CTest also runs the Python tool tests and a CLI transcript test against the
+`eeprom24cxx_cli_host` build of the shared CLI and a modeled EEPROM. The live
+serial tools separately require `pyserial`; `tools/hil_flash.py` needs esptool.
 On Windows use Ninja (`-G Ninja`) or MinGW Makefiles. The existing VS Code-managed
 PlatformIO installation is used through the repository wrapper:
 
@@ -116,15 +144,32 @@ idf.py -C examples/esp_idf/basic set-target esp32s3 build
 ```
 
 The IDF example resolves its component dependency from the checkout folder name,
-so `24Cxx` and renamed package checkouts work. `library.json` is the version source;
-run `python scripts/generate_version.py sync` after changing it. PlatformIO runs
-the same script as `pre:` and `post:` extra scripts; the `post:` run adds the
-build time and commit to project sources only, so repeat builds reuse the
-compiled framework.
+so `24Cxx` and renamed package checkouts work.
 
 Configure example pins in `examples/common/BoardConfig.h` for your board. Startup
 and ordinary diagnostics never program EEPROM. Use the explicit CLI memory-write
 commands only for data you intend to change; the driver owns no persistence policy.
+
+## Version
+
+Release notes are in the [changelog](CHANGELOG.md).
+`library.json` is the version source. After changing it, run
+`python scripts/generate_version.py sync`, which regenerates
+`include/EEPROM24Cxx/Version.h` and the versions in `idf_component.yml` and
+`Doxyfile`; `bump patch|minor|major` and `set X.Y.Z` update `library.json`
+first. Never edit `Version.h` by hand.
+
+`Version.h` provides `EEPROM24Cxx::VERSION` (`"X.Y.Z"`), `VERSION_MAJOR`,
+`VERSION_MINOR`, `VERSION_PATCH`, `VERSION_CODE` (MAJOR*10000 + MINOR*100 +
+PATCH) and `VERSION_FULL`, plus `BUILD_DATE`, `BUILD_TIME`,
+`BUILD_TIMESTAMP`, `GIT_COMMIT` and `GIT_STATUS`. Each string comes from an
+`EEPROM24CXX_*` macro, such as `EEPROM24CXX_VERSION_STRING`, that a build may
+predefine. Build metadata reads `unknown` unless the build defines it. The root
+PlatformIO environments run the same script as `pre:` and `post:` extra
+scripts; the `post:` run adds the build time and commit to project sources only,
+so repeat builds reuse the compiled framework. CMake, `idf.py` and the
+`examples/esp_idf/basic` PlatformIO project do not add them and report
+`unknown`. The CLI `version` command prints `VERSION_FULL`.
 
 ## References and evidence
 
@@ -137,8 +182,22 @@ See [source provenance](docs/provenance.md) and the
 
 [Validation results](docs/validation.md) distinguish host tests and firmware
 builds from [physical hardware validation](docs/hardware-validation.md).
-The [first bench run](docs/validation.md#physical-bench-validation-2026-12-04)
-passed on a ZD24C02B-MAGMT with the ESP32-S3 Arduino example. It ran the
-qualification campaign at 100 kHz to 1 MHz, then the fault procedures and a
-one-hour mixed write/read soak at 1 MHz. WP, electrical timing, power-cut and
-retention remain untested.
+Two bench sessions on one ZD24C02B-MAGMT and ESP32-S3 board are recorded, with
+serial evidence only:
+
+- [2026-12-04](docs/validation.md#physical-bench-validation-2026-12-04),
+  Arduino example: the qualification campaign passed at 100 kHz to 1 MHz,
+  followed by the fault procedures and a one-hour mixed write/read soak at
+  1 MHz. It also recorded observed limits, such as 1 ms transaction timeouts
+  failing at 1 MHz before the examples rounded timeouts up to whole RTOS ticks.
+- [2026-12-05](docs/validation.md#physical-bench-validation-2026-12-05): the
+  bench, procedure and timeout runs passed on both the Arduino (400 kHz) and
+  native ESP-IDF (100 kHz) examples, as did an interrupted restoration, the
+  Zetta page-write pointer check and back-to-back mixed soaks of 8 h and
+  8 h 51 min at 400 kHz. An earlier soak stopped after 7 h when 64 bytes of
+  console output were lost on the USB link, with no EEPROM fault.
+
+WP, electrical timing and margins, ESP32-S2, other address straps and EEPROM
+families, stuck-bus recovery, power-cut, retention and endurance remain untested
+on hardware; the validation results begin with a summary of what is covered and
+what is open.
