@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## EEPROM24Cxx 1.1.0 - 2026-12-07
 
 ### Fixed
 
@@ -88,9 +88,10 @@
   bus must be rated for the chosen clock.
 - Record the second bench session (2026-12-05): the bench, procedure and
   timeout runs on the Arduino (400 kHz) and native ESP-IDF (100 kHz) examples,
-  an interrupted restoration, the Zetta page-write pointer, and an eight-hour
-  soak attempt that stopped after 7 h 8 min when 64 bytes of console output
-  were lost on the USB link, with no EEPROM failure.
+  an interrupted restoration and the Zetta page-write pointer. Three soaks at
+  400 kHz: an 8-hour run and an 8 h 51 min extension passed back to back; an
+  earlier run stopped after 7 h 8 min when 64 bytes of console output were
+  lost on the USB link, with no EEPROM failure.
 - Bench tools in `tools/hil_bench.py`, based on the 2026-12-04 session scripts:
   a functional and speed benchmark, the scheduler and fault procedures, a mixed
   write/read soak and a transaction-timeout sweep. Port, address, ACK set and

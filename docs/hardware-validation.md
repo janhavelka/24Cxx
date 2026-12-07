@@ -42,7 +42,7 @@ unavailable. `--board`, `--chip` and `--firmware` are operator records. Separate
 optional requirements compare the actual `version` response before device tests:
 
 ```powershell
-python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --include-guards --expect-version 1.0.0 --expect-target esp32s3 --expect-framework Arduino-ESP32 --require-run
+python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --include-guards --expect-version 1.1.0 --expect-target esp32s3 --expect-framework Arduino-ESP32 --require-run
 ```
 
 Use the version/framework/target emitted by the intended build. `--expect-commit`

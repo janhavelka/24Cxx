@@ -1,6 +1,6 @@
 {
   "name": "EEPROM24Cxx",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Framework-neutral 24Cxx EEPROM driver including Zetta ZD24C02B, with owner-polled page writes, typed I2C transport and diagnostic CLIs.",
   "keywords": ["24cxx", "eeprom", "zd24c02b", "zetta", "24c02", "memory", "i2c", "arduino", "esp-idf"],
   "authors": [{"name": "THYMOS Solution s.r.o.", "email": "info@thymos.cz", "url": "https://www.thymos.cz"}, {"name": "Jan Havelka", "email": "info@thymos.cz", "url": "https://www.thymos.cz", "maintainer": true}],

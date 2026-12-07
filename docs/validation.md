@@ -61,13 +61,36 @@ An ad-hoc script on the Arduino build covered two items the tools do not:
 
   The driver's tracked pointer matched the chip in all three cases.
 
-### Eight-hour soak at 400 kHz, first attempt
+### Soaks at 400 kHz
 
-The `soak` mode (seeded random mix of fills, writes, updates, scratch suites,
-stress, selftests and partial reads, with a full read after every programming
-step) stopped after 25 702 s (7 h 8 min) of the requested 8 h. Outcome: FAIL.
-No EEPROM check failed. One CLI transfer record reached the host with 64 bytes
-missing from the middle of the line, and the runner rejects incomplete
+The `soak` mode runs a seeded random mix of fills, writes, updates, scratch
+suites, stress, selftests and partial reads, with a full read after every
+programming step and a scan, health and counter checkpoint every 300 s. Three
+runs used the 4a333ff Arduino firmware with the whole array as the window:
+
+| Measure | Run 1 | Run 2 | Run 3 (extension) |
+| --- | ---: | ---: | ---: |
+| Outcome | FAIL (console record, see below) | PASS | PASS |
+| Duration | 25 702 s (7 h 8 min) of 8 h | 28 800 s (8 h) | 31 887 s (8 h 51 min) |
+| Cycles | 51 393 | 57 526 | 63 946 |
+| Bytes programmed by direct commands | 762 098 | 841 598 | 942 056 |
+| Scratch-suite checks passed | 1 112 945 | 1 202 552 | 1 387 224 |
+| Stress rounds | 2 382 920 | 2 741 451 | 2 960 645 |
+| Bytes read in total | 87.5 MB | 100.3 MB | 108.7 MB |
+| Physical transfers | 10 187 901 | 11 437 408 | 12 674 977 |
+| Read / write / probe | 6 876 495 / 1 093 240 / 2 218 166 | 7 822 748 / 1 193 023 / 2 421 637 | 8 580 750 / 1 351 465 / 2 742 762 |
+| Transport NACKs | not totalled | 1 213 925 = 1 203 749 busy polls + 10 176 empty scan addresses | 1 374 769 = 1 363 427 + 11 342 |
+| Checkpoints, each with the same six ACKs and no new driver-tracked failures | 86 | 96 | 107 |
+
+Run 1's transfers count to its last checkpoint. Runs 2 and 3 ran back to back
+and together cover 16 h 51 min with no failure; each restored the array and
+compared it with `array-before.bin`. Free heap was the same at the start and
+end of each run. The console sent 1.42 GB from boot to the end of run 3 with
+`tx-dropped=0`; the since-boot write-timeout counter stayed at 1, set before
+the soaks.
+
+Run 1 found no EEPROM fault. One CLI transfer record reached the host with
+64 bytes missing from the middle of the line, and the runner rejects incomplete
 evidence:
 
 ```text
@@ -78,22 +101,17 @@ The missing text (` address=... verified=0 c`) is exactly 64 bytes, one USB
 full-speed packet. The firmware's console counters showed `tx-dropped=0`, and
 the ESP-IDF USB Serial/JTAG driver accepts each write whole, so the bytes were
 lost after the driver took them: between its buffer and the S3's USB FIFO, on
-the bus or in the Windows serial driver. It was not narrowed further. The rest of that command, a
-`randbench` of 381 checks, reported SUCCESS with no failures.
+the bus or in the Windows serial driver. It was not narrowed further and did
+not recur in runs 2 and 3. Run 1 overlapped PlatformIO builds of sibling
+repositories on the same host. The rest of that command, a `randbench` of 381
+checks, reported SUCCESS with no failures. Run 1 did not restore the array
+after the failure, by design; it was restored afterwards with `uverify` and
+read back equal.
 
-| Measure | Value |
-| --- | ---: |
-| Cycles | 51 393 |
-| Bytes programmed by direct commands | 762 098 |
-| Scratch-suite checks passed | 1 112 945 |
-| Stress rounds | 2 382 920 |
-| Bytes read in total | 87.5 MB |
-| Physical transfers to the last checkpoint (read / write / probe) | 10 187 901 (6 876 495 / 1 093 240 / 2 218 166) |
-| Checkpoints | 86, each with the same six ACKs and no new driver-tracked failures |
-| Console | 424 MB sent, 0 dropped by the firmware; the since-boot write-timeout counter stayed at 1 (set before the soak) |
-
-The run did not restore the array after the failure, by design. It was restored
-afterwards from `array-before.bin` with `uverify` and read back equal.
+With the 2026-12-04 soak, these runs issued about 3.8 million page writes,
+about 119 000 per 8-byte page on average (random placement, so some pages
+received more), roughly 12% of the rated 1 000 000-cycle endurance. This bench
+chip is not a fresh part for endurance purposes.
 
 ## Physical bench validation: 2026-12-04
 
