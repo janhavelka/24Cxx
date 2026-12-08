@@ -26,6 +26,11 @@
 
 ### Changed
 
+- `docs/validation.md` records the runner's 24-hour read-only soak on the
+  ESP32-S3 bench board (Arduino example, 100 kHz). It passed 52 367 cycles
+  with every read and CRC equal to the saved image, no failed driver transfer,
+  a flat heap and no dropped console bytes. The first attempt, stopped by the
+  false disconnect reading fixed above, is recorded too.
 - The root PlatformIO project and the native ESP-IDF example share the
   platform pin through `platformio-pins.ini` (also in the package), so the two
   can no longer drift apart.

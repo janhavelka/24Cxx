@@ -179,9 +179,9 @@ retain current and previous 8 MiB segments, bounding soak logs to 32 MiB total.
 Rotation deliberately discards older detailed records; the finite campaign,
 preimages and aggregate report remain separate. Disk/capture/close errors make
 the run inconclusive unless a failure was already established, in which case
-`FAIL` is preserved. These offline-tested reporting rules are not hardware
-results: this read-only soak has not yet run on hardware. The 8-hour bench
-soaks used the separate, programming `hil_bench.py soak` mode.
+`FAIL` is preserved. A 24-hour run passed on the Arduino S3 example at 100 kHz
+on 2026-12-08 (see [validation results](validation.md#runners-24-hour-read-only-soak-2026-12-07-to-2026-12-08)).
+The 8-hour bench soaks used the separate, programming `hil_bench.py soak` mode.
 
 ## USB and console settings
 
@@ -503,8 +503,9 @@ ESP32-S3 bench board (Arduino example on both days, native ESP-IDF example on
 | 12 | `iface_reset` on an idle bus, both examples | WP GPIO; recoverable and stuck buses; recovery captures |
 
 Long-run checks: mixed write/read soaks of 1 h at 1 MHz and 8 h and 8 h 51 min
-at 400 kHz ran on the Arduino example only. The runner's 24-hour read-only soak
-and the USB pause, disconnect and control-line trials in the
+at 400 kHz, and the runner's 24-hour read-only soak at 100 kHz (2026-12-08), ran
+on the Arduino example only. The native example, other bus clocks, and the USB
+pause, disconnect and control-line trials in the
 [long-run procedure](hardware-validation.md#usb-and-console-settings) have not been run.
 
 Any power-loss, long-term retention or endurance qualification requires its own

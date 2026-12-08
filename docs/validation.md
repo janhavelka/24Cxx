@@ -18,19 +18,68 @@ on the bus, and WP was neither driven nor measured.
 | Zetta pointer behaviour | Current-address read and last-byte wrap (both examples), page-write pointer (Arduino) | 2026-12-04, 2026-12-05 |
 | Timeout rounding fix | Timeouts from 1 ms pass on both examples, at 400 kHz (Arduino) and 100 kHz (native) | 2026-12-05 |
 | Mixed write/read soaks, Arduino | 1 h at 1 MHz; 8 h and 8 h 51 min back to back at 400 kHz with no failure. An earlier 7 h 8 min run stopped when 64 bytes of console output were lost on the USB link, with no EEPROM fault | 2026-12-04, 2026-12-05 |
+| Runner's 24-hour read-only soak, Arduino | 24 h at 100 kHz, 52 367 cycles, every read and CRC equal to the saved image, no failed driver transfer, flat heap, no dropped console bytes. A first attempt stopped after 2 h 38 min on a false USB disconnect reading, fixed in the examples before the rerun | 2026-12-07 to 2026-12-08 |
 | Host tests and firmware builds | Strict C++17 host tests, PlatformIO native tests, Python tool tests; Arduino-ESP32 3.3.11 and native ESP-IDF 5.5.5 builds for S2 and S3 | 2026-09-26 to 2026-10-11 audits |
 
 Still open on hardware: WP behaviour and the optional WP GPIO; bus captures,
 SCL rate, electrical timing and margins; ESP32-S2; other address straps and
 EEPROM families; recoverable and stuck-bus recovery; USB disconnect and
-injected transfer faults; shared-bus release during programming waits; the
-runner's 24-hour read-only soak; power-cut, retention and endurance
+injected transfer faults; shared-bus release during programming waits; host
+pause and USB disconnect trials; power-cut, retention and endurance
 qualification; the chip marking and an independent programmer dump. See
 [bench coverage](hardware-validation.md#bench-coverage).
 
-The tested firmware reported library version 1.0.0. Release 1.1.0 (commit
-170f988) differs from the soak firmware commit 4a333ff only in version metadata
-and documentation.
+The 2026-12-04 and 2026-12-05 firmware reported library version 1.0.0. Release
+1.1.0 (commit 170f988) differs from the soak firmware commit 4a333ff only in
+version metadata and documentation. The 24-hour soak ran on 1.1.0 plus the
+unreleased changes up to 5824747.
+
+## Runner's 24-hour read-only soak: 2026-12-07 to 2026-12-08
+
+Same board, chip and bus as the earlier sessions. Firmware: `esp32s3dev`,
+Arduino-ESP32 3.3.11, default 100 kHz build. Each attempt was preceded by a
+read-only `hil_bench.py bench --bind` (31 of 31 PASS, programming skipped)
+and then ran `tools/hil_runner.py --soak-hours 24 --include-guards` with the
+firmware identity checks (version 1.1.0, commit, `esp32s3`, Arduino-ESP32,
+clean build). Both finite campaigns passed 70 of 70 steps. During the soak
+each cycle compares a rotating read and a whole-array CRC with
+`array-before.bin` and samples job state, health, heap, transfer counters and
+console; it never writes. Evidence is serial only.
+
+| Measure | Attempt 1 (cf641e5) | Attempt 2 (5824747) |
+| --- | ---: | ---: |
+| Outcome | FAIL (false disconnect reading, see below) | PASS, `duration_met` |
+| Duration | 9 470 s (2 h 38 min) of 24 h | 86 400 s, 0.11 s overrun |
+| Cycles | 5 740 | 52 367 |
+| CLI commands | 40 187 | 366 569 |
+| Bytes read, plus the same again by CRC | 1 469 696 | 13 405 952 |
+| Driver health at the end | READY, 96 108 ok, 0 failed | READY, 842 124 ok, 0 failed |
+| Physical writes | 0 | 0 |
+| Console sent since boot | 20.0 MB, 0 dropped | 182.6 MB, 0 dropped, 0 write timeouts |
+| Free heap (initial, lowest, last) | 2 428 644 each | 2 428 636 each |
+
+All 323 failed bus transfers in both attempts are the finite campaign's probes of
+empty addresses; the count did not change during either soak. The array's CRC
+stayed 0xFEA8A821 throughout (baseline SHA-256 `3d6876a0...4584546`).
+
+In attempt 2, reads took 109 to 282 ms (mean 129 ms) and CRCs 109 to 157 ms.
+The slowest command was one `console` reply at 7.39 s, around 04:00 local time,
+while Windows Update and Store installs ran on the host. The firmware counted no
+write timeout, so its output did not stall for a second; the delay was on the
+host side. The detailed event logs for that cycle had already rotated out.
+
+Attempt 1 found no EEPROM fault. It stopped because one `console` reply said
+`connected=0` while the host was receiving that same reply. The examples took
+the flag from ESP-IDF's `usb_serial_jtag_is_connected()`. Its tick hook starts
+with a three-tick tolerance for ticks without a USB start-of-frame. It refills
+the tolerance only after reporting a disconnect, never while connected (the same
+code in ESP-IDF 5.4.4, 5.5.5, 6.0.1 and 6.1). After a few late or back-to-back
+tick hooks, any one such tick reads as a disconnect for about one tick. Commit
+5824747 added `examples/common/HostPresence.h`: the S3 examples report
+`connected=0` only after the flag stays false for 250 ms and sample it on every
+loop pass. The runner's check is unchanged. Attempt 2 read `connected=1` in all
+52 367 samples. That is consistent with the fix but does not prove a blip
+occurred and was bridged; the filter keeps no count.
 
 ## Physical bench validation: 2026-12-05
 
