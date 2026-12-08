@@ -62,7 +62,7 @@ reports, not measured. Separate optional requirements compare the actual
 `version` response before device tests:
 
 ```powershell
-python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --include-guards --expect-version 1.1.0 --expect-target esp32s3 --expect-framework Arduino-ESP32 --require-run
+python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --include-guards --expect-version 1.1.1 --expect-target esp32s3 --expect-framework Arduino-ESP32 --require-run
 ```
 
 Use the version/framework/target emitted by the intended build (`Arduino-ESP32`
@@ -489,7 +489,7 @@ ESP32-S3 bench board (Arduino example on both days, native ESP-IDF example on
 
 | Item | Covered | Still open |
 | --- | --- | --- |
-| 1 | Supply: 3.3 V confirmed by the operator, matching the board schematic. Straps per the schematic (base 0x54), consistent with the ACK | Chip marking, measured WP level (only inferred from successful writes), pull-ups |
+| 1 | Supply: 3.3 V confirmed by the operator, matching the board schematic. Straps per the schematic (base 0x54), consistent with the ACK. Top marking read by the operator as `ZD24C02` / `01GE60` (2026-12-08); it omits the `B-MAGMT` suffix. WP tied low through R23 (0 Ω) per the schematic | Measured WP level (only inferred from successful writes), pull-ups |
 | 2 | Both examples built, flashed and run; the runner campaign, with `help` and `discover`, on the Arduino example | ESP32-S2; an independent programmer dump |
 | 3 | Full 256-byte reads, both examples | Logic-analyzer captures; other address straps |
 | 4 | Page-crossing verified writes with neighbour checks, both examples | Captures of STOP, programming interval and ACK polling |
@@ -499,7 +499,7 @@ ESP32-S3 bench board (Arduino example on both days, native ESP-IDF example on
 | 8 | — | All |
 | 9 | Current read after a seed and the Zetta last-byte wrap, both examples; page-write pointer, Arduino | Capture of a pure SLA+R; generic profiles |
 | 10 | All five suites, both examples; interrupted programming then `restore confirm`, both examples; interrupted restoration, Arduino | Interrupted restoration on the native example |
-| 11 | Equal update with zero writes and a one-chunk change, WP low, both examples | WP high |
+| 11 | Equal update with zero writes and a one-chunk change, WP low, both examples | WP high: needs R23 removed so R22 (10 kΩ) pulls WP high; deferred |
 | 12 | `iface_reset` on an idle bus, both examples | WP GPIO; recoverable and stuck buses; recovery captures |
 
 Long-run checks: mixed write/read soaks of 1 h at 1 MHz and 8 h and 8 h 51 min

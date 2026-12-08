@@ -26,13 +26,19 @@ SCL rate, electrical timing and margins; ESP32-S2; other address straps and
 EEPROM families; recoverable and stuck-bus recovery; USB disconnect and
 injected transfer faults; shared-bus release during programming waits; host
 pause and USB disconnect trials; power-cut, retention and endurance
-qualification; the chip marking and an independent programmer dump. See
-[bench coverage](hardware-validation.md#bench-coverage).
+qualification; an independent programmer dump. See
+[bench coverage](hardware-validation.md#bench-coverage). WP high needs board
+rework: the schematic ties WP low through R23 (0 Ω), and removing R23 lets R22
+(10 kΩ) pull it high. That rework and the extra bench setups are deferred.
+
+On 2026-12-08 the operator read the chip's top marking as `ZD24C02` over
+`01GE60`. The marking does not show the ordering code's `B-MAGMT` suffix, so
+the exact variant still rests on the schematic and BOM.
 
 The 2026-12-04 and 2026-12-05 firmware reported library version 1.0.0. Release
 1.1.0 (commit 170f988) differs from the soak firmware commit 4a333ff only in
-version metadata and documentation. The 24-hour soak ran on 1.1.0 plus the
-unreleased changes up to 5824747.
+version metadata and documentation. The 24-hour soak ran on 5824747; release
+1.1.1 differs from it only in version metadata and documentation.
 
 ## Runner's 24-hour read-only soak: 2026-12-07 to 2026-12-08
 

@@ -1,13 +1,12 @@
 # Changelog
 
-## Unreleased
+## EEPROM24Cxx 1.1.1 - 2026-12-08
 
 ### Fixed
 
 - `tools/hil_flash.py` runs esptool with UTF-8 output. esptool 5.x prints a
   Unicode progress bar; with piped or redirected output on Windows it crashed
   after erasing the flash, leaving the board boot-looping on a blank image.
-
 - The native ESP-IDF example's PlatformIO project now reports the build time
   and Git commit in `version` instead of `unknown`. Its `version_metadata.py`
   runs `scripts/generate_version.py` when building from a repository checkout.
@@ -31,13 +30,15 @@
   with every read and CRC equal to the saved image, no failed driver transfer,
   a flat heap and no dropped console bytes. The first attempt, stopped by the
   false disconnect reading fixed above, is recorded too.
+- `docs/validation.md` and `docs/hardware-validation.md` record the bench chip's
+  top marking as read by the operator (`ZD24C02`, `01GE60`) and the board's WP
+  strap (tied low through a 0 Ω resistor; testing WP high needs rework).
 - The root PlatformIO project and the native ESP-IDF example share the
   platform pin through `platformio-pins.ini` (also in the package), so the two
   can no longer drift apart.
 - The Zetta preset and `Geometry`'s default write-cycle time use
   `cmd::DEFAULT_WRITE_CYCLE_MS` instead of a separate literal; the value is
   unchanged (5 ms).
-
 - Document the whole public API for Doxygen and build it strictly: every
   public type, member, enum value, function and parameter in
   `include/EEPROM24Cxx/` is described, `Doxyfile` fails on any warning and

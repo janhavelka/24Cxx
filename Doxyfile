@@ -2,7 +2,7 @@
 # Strict Doxygen configuration for the EEPROM24Cxx API documentation.
 
 PROJECT_NAME           = "EEPROM24Cxx"
-PROJECT_NUMBER         = "1.1.0"
+PROJECT_NUMBER         = "1.1.1"
 PROJECT_BRIEF          = "Framework-neutral C++17 driver for 24Cxx-family I2C EEPROMs"
 OUTPUT_DIRECTORY       = build/doxygen
 CREATE_SUBDIRS         = NO
