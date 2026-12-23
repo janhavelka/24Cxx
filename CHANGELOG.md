@@ -1,6 +1,12 @@
 # Changelog
 
-## EEPROM24Cxx 1.1.1 - 2026-12-08
+All notable changes to EEPROM24Cxx are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.1.1] - 2026-12-08
 
 ### Fixed
 
@@ -58,7 +64,7 @@
   user-visible changes (example build requirements, CLI behavior changes, the
   scan-during-write-cycle fix) are listed.
 
-## EEPROM24Cxx 1.1.0 - 2026-12-07
+## [1.1.0] - 2026-12-07
 
 ### Fixed
 
@@ -321,7 +327,7 @@
   the TMP1x2 migration; it uses the first header listed in `library.json` and
   fails if that file is missing.
 
-## EEPROM24Cxx 1.0.0 - 2026-09-22
+## [1.0.0] - 2026-09-22
 
 ### Added
 
