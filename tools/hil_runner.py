@@ -39,7 +39,6 @@ MODELS = {
 BANK_MASKS = {"24c04": 1, "24c08": 3, "24c16": 7, "24lc1025": 4, "m24m01": 1}
 ALIASES = {"dump": "read", "hexdump": "read", "selfcheck": "selftest", "cur": "current", "detect": "discover"}
 SCRATCH = {"rw_suite", "xfer_demo", "stress_mix", "randbench", "typed_demo"}
-SCRATCH_CHECK = re.compile(r"^Scratch check: name=([\w-]+) result=(PASS|FAIL)$", re.M)
 ACCEPTED = re.compile(r"^CLI accepted: command=(\w+) session=([1-9][0-9]*)(?=\n)", re.M)
 TERMINAL = re.compile(
     r"^CLI result: command=(\w+) session=([1-9][0-9]*) "
@@ -222,11 +221,13 @@ def validate_scratch_update(stage: str, transfer: dict, role: str, start: int, l
     require(transfer["kind"] == "VERIFIED_UPDATE", f"{context} requires a verified update")
     require(number(transfer["address"]) == start and number(transfer["requested"]) == length,
             f"{context} must cover the entire scratch window")
-    # A presence probe can print a second check before the next transfer.
-    check = SCRATCH_CHECK.search(stage)
-    require(check is not None and check[1] == role, f"{context} missing or misplaced scratch check")
-    require(0 <= stage.find("\nWrite:") < stage.find("\nUpdate comparison:") <
-            stage.find("\nVerification:") < check.start(), f"{context} out-of-order update evidence")
+    # printProgress and scratchCheck emit five consecutive lines. A probe
+    # can add its own status and check after them, before the next transfer.
+    lines = stage.split("\n", 5)
+    require(len(lines) >= 5 and lines[1].startswith("Write:") and
+            lines[2].startswith("Update comparison:") and lines[3].startswith("Verification:") and
+            lines[4] == f"Scratch check: name={role} result=PASS",
+            f"{context} missing or misplaced update evidence")
     if role == "unchanged-update":
         # Stage validation already requires compared == skipped + accepted == requested
         # and a last-chunk effect consistent with the accepted count.
@@ -401,7 +402,7 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         length = 28 if head == "typed_demo" else number(tokens[2])
         require(number(summary.get("length", "-1")) == length, "scratch length mismatch")
         require(number(suite.get("checks", "0")) > 0 and suite.get("failures") == "0", "scratch checks missing/failed")
-        checks = SCRATCH_CHECK.findall(clean)
+        checks = re.findall(r"^Scratch check: name=([\w-]+) result=(PASS|FAIL)$", clean, re.M)
         require(len(checks) == clean.count("Scratch check:") == number(suite["checks"]) and
                 all(result == "PASS" for _, result in checks),
                 "scratch named check count/failure mismatch")
@@ -453,7 +454,11 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         require(summary.get("rounds") == f"{rounds}/{rounds}", "scratch procedure ended before requested rounds")
         require(Counter(name for name, _ in checks) == expected_checks, "missing/duplicate/incorrect named scratch checks")
         require({key: number(value) for key, value in operations.items()} == expected_ops, "scratch operation counts differ from procedure")
-        stages = re.split(r"(?=^Transfer:)", clean, flags=re.M)[1:]
+        preamble, *stages = re.split(r"(?=^Transfer:)", clean, flags=re.M)
+        # The bounds check can precede admission. Transfers and their phases cannot.
+        require(ACCEPTED.search(preamble) is not None, "scratch transfer before admission")
+        require(not any(line.startswith(("Transfer:", "Write:", "Update comparison:", "Verification:"))
+                        for line in preamble.splitlines()), "scratch phase before first transfer")
         transfers = [fields(one_line(stage, "Transfer:")) for stage in stages]
         require(len(transfers) == sum(expected_ops.values()) - expected_ops["probes"] - expected_ops["current-skipped"] + 1,
                 "scratch terminal stage count differs from executed operations")
@@ -479,8 +484,11 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         require(restored.get("kind") == "VERIFIED_WRITE" and number(restored.get("address", "-1")) == start and
                 number(restored.get("requested", "-1")) == length and number(restored.get("verified", "-1")) == length,
                 "restoration did not verify the entire original scratch window")
-        require("Original scratch bytes observed by readback after restoration.\n" in clean,
+        require("Original scratch bytes observed by readback after restoration.\n" in stages[-1],
                 "missing verified restoration completion")
+        terminal = TERMINAL.search(stages[-1])
+        require(terminal is not None and not stages[-1][terminal.end():].strip(),
+                "scratch evidence after command completion")
         evidence.update(summary=summary, suite=suite, operations=operations, checks=checks)
     elif head == "health":
         health = fields(one_line(clean, "Health:"))

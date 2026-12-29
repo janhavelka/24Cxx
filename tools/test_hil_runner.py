@@ -170,6 +170,24 @@ class PayloadAndEvidenceTests(unittest.TestCase):
                 with self.assertRaises(hil.EvidenceError):
                     hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", bad))
 
+    def test_scratch_updates_cannot_cross_command_boundaries(self):
+        body = rw_evidence()
+        first_update = body.index("Transfer: kind=VERIFIED_UPDATE ")
+        check = body.index("Scratch check: name=unchanged-update ")
+        after_pair = body.index("Transfer: kind=READ ", check)
+        restore_write = body.rindex("Write: status=")
+        comparison = "Update comparison: status=OK detail=0 compared=8 skipped=0\n"
+        for case, response in (
+            ("admission before check", body[:check] + frame("rw_suite", body[check:])),
+            ("completion before check", frame("rw_suite", body[:check]) + body[check:]),
+            ("pair before admission", body[:after_pair] + frame("rw_suite", body[after_pair:])),
+            ("pair after completion", frame("rw_suite", body[:first_update]) + body[first_update:]),
+            ("completion during restore", frame("rw_suite", body[:restore_write]) + body[restore_write:]),
+            ("orphan comparison", frame("rw_suite", comparison + body)),
+        ):
+            with self.subTest(case=case), self.assertRaises(hil.EvidenceError):
+                hil.validate_output("rw_suite 4 8 confirm", response)
+
     def test_scratch_rejects_extra_update_checks_even_when_malformed(self):
         body = rw_evidence()
         check = "Scratch check: name=unchanged-update result=PASS\n"

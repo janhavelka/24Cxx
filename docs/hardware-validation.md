@@ -99,11 +99,13 @@ coherent accepted/completed/verified counts, write-commit and stage evidence,
 and verified restoration. Duplicate evidence fields are rejected.
 
 The runner checks one `changed-update` followed by one `unchanged-update` in
-`rw_suite` and in each round of `stress_mix`. Each check must accompany its own
-verified update of the full scratch window. A changed update can skip matching
-chunks. An unchanged update must compare, skip and verify every byte with zero
-bytes accepted for writing. Contradictory evidence fails the step and stops
-the campaign. See the [offline reproduction and fix](audit-review-2026-12-29.md).
+`rw_suite` and in each round of `stress_mix`. Each update must cover the full
+scratch window. Its write, comparison, verification and named check must
+follow the transfer in sequence within the same command session. A changed
+update can skip matching chunks. An unchanged update must compare, skip and
+verify every byte with zero bytes accepted for writing. Contradictory evidence
+fails the step and stops the campaign. See the
+[offline reproduction and fix](audit-review-2026-12-29.md).
 
 Typed testing requires at least 28 authorized bytes;
 smaller windows explicitly report it as skipped. Each suite is followed by an

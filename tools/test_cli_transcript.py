@@ -63,9 +63,17 @@ def main():
     check_unchanged_update(rw_cmd, rw, 1)
     check_unchanged_update(mix_cmd, mixed, 1)
     check_unchanged_update(repeat_cmd, repeated, 2)
+    check_unchanged_update(repeat_cmd, repeated, 3)
     validate_output(fallback_cmd, fallback)
     if "compared=8 skipped=4" not in mixed or "name=current-fallback-read result=PASS" not in fallback:
         raise AssertionError("modeled CLI did not exercise partial update and current-read fallback")
+
+    # Move the probe status ahead of the unchanged label within the same transfer block.
+    unchanged = "Scratch check: name=unchanged-update result=PASS\n"
+    probe_status = "[I] OK detail=0: OK\n"
+    if mixed.count(unchanged + probe_status) != 1:
+        raise AssertionError("expected one unchanged check followed by probe status")
+    expect_rejection(mix_cmd, mixed.replace(unchanged + probe_status, probe_status + unchanged))
 
     # Move the first intact pair to round two. Global counts and update order still match.
     first = repeated.index("Transfer: kind=VERIFIED_UPDATE ")

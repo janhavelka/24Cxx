@@ -52,10 +52,12 @@ incorrect result on a particular board.
 The runner now matches each update check to its own full-window transfer in
 firmware order. The clean modeled responses above pass, including the mixed
 update that accepted four bytes and skipped four. The runner rejects both
-altered responses and a replay with only the third mixed round altered.
-The corrected fixture reports a full skip on the unchanged update. The
-offline plan test verifies that the contradictory reply fails the step
-and no subsequent command is sent.
+altered responses and separate replays that change only the second or
+third mixed round. It also rejects transfers outside the command session,
+a comparison before the first transfer and an update check separated from
+readback by the next probe's status. The corrected fixture reports a full
+skip on the unchanged update. The offline plan test verifies that the
+contradictory reply fails the step and no subsequent command is sent.
 
 ## September findings
 
