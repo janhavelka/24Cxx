@@ -19,13 +19,14 @@ def frame(command, body="", session=7, status="OK", outcome="SUCCESS"):
             f"CLI result: command={command} session={session} outcome={outcome} status={status} code=0 detail=0\n")
 
 
-def transfer(length, *, kind="READ", address=0):
+def transfer(length, *, kind="READ", address=0, request_id=2147483648, skipped=0):
     programs = kind in {"VERIFIED_WRITE", "VERIFIED_FILL", "VERIFIED_UPDATE"}
     verified = programs or kind == "VERIFY"
+    accepted = length - skipped if programs else 0
     return (f"Transfer: kind={kind} state=SUCCEEDED address=0x{address:05X} requested={length} "
-            f"accepted={length if programs else 0} completed={length} verified={length if verified else 0} "
-            f"commit={'VERIFIED' if programs else 'NOT_APPLICABLE'} last-chunk-commit={'ACCEPTED' if programs else 'NOT_APPLICABLE'} "
-            "status=OK detail=0 request-id=2147483648\n")
+            f"accepted={accepted} completed={length} verified={length if verified else 0} "
+            f"commit={'VERIFIED' if programs else 'NOT_APPLICABLE'} last-chunk-commit={'ACCEPTED' if accepted else 'NOT_APPLICABLE'} "
+            f"status=OK detail=0 request-id={request_id}\n")
 
 
 def dump(payload, address=0):
@@ -36,21 +37,26 @@ def dump(payload, address=0):
     return "".join(rows)
 
 
-def rw_evidence():
-    names = ["out-of-range-no-transfer", "backup", "pattern-write", "pattern-read", "fill-5a", "pattern-verify",
-             "fill-a5", "changed-update", "unchanged-update", "update-read", "final-window"]
-    body = "".join(f"Scratch check: name={name} result=PASS\n" for name in names)
-    kinds = ["READ"] * 4 + ["VERIFIED_WRITE"] + ["VERIFIED_FILL"] * 2 + ["VERIFIED_UPDATE"] * 2 + ["VERIFY", "VERIFIED_WRITE"]
-    for index, kind in enumerate(kinds):
-        row = transfer(8, kind=kind, address=4).replace("request-id=2147483648", f"request-id={index + 1}")
-        if kind != "READ":
-            row = row.replace("verified=0", "verified=8")
+def rw_evidence(*, unchanged_length=8, unchanged_accepted=0):
+    stages = [
+        ("READ", "backup"), ("VERIFIED_WRITE", "pattern-write"), ("READ", "pattern-read"),
+        ("VERIFIED_FILL", "fill-5a"), ("VERIFY", "pattern-verify"), ("VERIFIED_FILL", "fill-a5"),
+        ("VERIFIED_UPDATE", "changed-update"), ("VERIFIED_UPDATE", "unchanged-update"),
+        ("READ", "update-read"), ("READ", "final-window"), ("VERIFIED_WRITE", None),  # Restore.
+    ]
+    body = "Scratch check: name=out-of-range-no-transfer result=PASS\n"
+    for request_id, (kind, name) in enumerate(stages, 1):
+        length = unchanged_length if name == "unchanged-update" else 8
+        skipped = length - unchanged_accepted if name == "unchanged-update" else 0
+        row = transfer(length, kind=kind, address=4, request_id=request_id, skipped=skipped)
         if kind.startswith("VERIFIED_"):
             row += "Write: status=OK detail=0\n"
         if kind == "VERIFIED_UPDATE":
-            row += "Update comparison: status=OK detail=0 compared=8 skipped=0\n"
+            row += f"Update comparison: status=OK detail=0 compared={length} skipped={skipped}\n"
         if kind.startswith("VERIFIED_") or kind == "VERIFY":
             row += "Verification: status=OK detail=0 match=yes\n"
+        if name:
+            row += f"Scratch check: name={name} result=PASS\n"
         body += row
     return body + (
         "Scratch: stage=IDLE address=0x00004 length=8 rounds=8/8 backup=none restore-required=no primary=OK detail=0 restore=OK detail=0\n"
@@ -134,8 +140,42 @@ class PayloadAndEvidenceTests(unittest.TestCase):
                         body.replace("Write: status=OK", "Write: status=I2C_TIMEOUT"),
                         body.replace("match=yes", "match=no"), body.replace("compared=8 skipped=0", "compared=8 skipped=1"),
                         body.replace("Verification: status=OK detail=0 match=yes\n", "", 1)):
-            with self.subTest(body=changed), self.assertRaises(hil.EvidenceError):
-                hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", changed))
+            with self.subTest(body=changed):
+                self.assertNotEqual(body, changed)
+                with self.assertRaises(hil.EvidenceError):
+                    hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", changed))
+
+    def test_scratch_update_checks_belong_to_their_own_full_window_transfers(self):
+        body = rw_evidence()
+        changed = "Scratch check: name=changed-update result=PASS\n"
+        unchanged = "Scratch check: name=unchanged-update result=PASS\n"
+        read = "Scratch check: name=update-read result=PASS\n"
+        verification = "Verification: status=OK detail=0 match=yes\n"
+        without = body.replace(unchanged, "")
+        before, rest = body.split(changed)
+        between, after = rest.split(unchanged)
+        for case, bad in (
+            ("swapped", before + unchanged + between + changed + after),
+            ("on read", without.replace(read, unchanged + read)),
+            ("both on first", without.replace(changed, changed + unchanged)),
+            ("detached", unchanged + without),
+            ("before readback", body.replace(verification + unchanged, unchanged + verification)),
+            ("broken phase boundary", body.replace(between, between.replace("\nWrite:", "\vWrite:"))),
+            ("short window", rw_evidence(unchanged_length=7)),
+        ):
+            with self.subTest(case=case):
+                self.assertNotEqual(body, bad)
+                self.assertEqual(bad.count(changed), 1)
+                self.assertEqual(bad.count(unchanged), 1)
+                with self.assertRaises(hil.EvidenceError):
+                    hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", bad))
+
+    def test_scratch_rejects_extra_update_checks_even_when_malformed(self):
+        body = rw_evidence()
+        check = "Scratch check: name=unchanged-update result=PASS\n"
+        for extra in (check, "Scratch check: name=unchanged-update result=FAIL result=PASS\n"):
+            with self.subTest(extra=extra), self.assertRaises(hil.EvidenceError):
+                hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", body.replace(check, check + extra)))
 
     def test_read_requires_every_byte_and_terminal_identity(self):
         data = bytes(range(32))
@@ -227,8 +267,10 @@ class PayloadAndEvidenceTests(unittest.TestCase):
                     body.replace("kind=READ", "missing=READ"),
                     body.replace("request-id=2\n", "request-id=1\n"),
                     body.replace("Original scratch bytes observed by readback after restoration.\n", "")):
-            with self.subTest(output=bad), self.assertRaises(hil.EvidenceError):
-                hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", bad))
+            with self.subTest(output=bad):
+                self.assertNotEqual(body, bad)
+                with self.assertRaises(hil.EvidenceError):
+                    hil.validate_output("rw_suite 4 8 confirm", frame("rw_suite", bad))
 
     def test_cached_scratch_rejects_retained_backup(self):
         with self.assertRaises(hil.EvidenceError):
@@ -523,6 +565,37 @@ class PlanAndDurabilityTests(unittest.TestCase):
         self.assertEqual(report["outcome"], "FAIL")
         self.assertEqual(commands, ["read 0 256", "read 0 8"])
         self.assertIn("intact durable backup", report["results"][-1]["reason"])
+
+    def test_contradictory_unchanged_update_stops_plan_after_valid_backup(self):
+        args = self.args("--allow-write", "--scratch-address", "4", "--scratch-length", "8")
+        plan = [dict(command="read 0 256", group="safe", writes=False),
+                dict(command="read 4 8", group="backup", writes=False),
+                dict(command="rw_suite 4 8 confirm", group="scratch", writes=True),
+                dict(command="read 4 8", group="restore-check", writes=False)]
+        report = {"plan": plan, "results": []}
+        original = bytes(range(256))
+        responses = {
+            "read 0 256": frame("read", transfer(256) + dump(original)),
+            "read 4 8": frame("read", transfer(8, address=4) + dump(original[4:12], 4)),
+            "rw_suite 4 8 confirm": frame("rw_suite", rw_evidence(unchanged_accepted=4)),
+        }
+        sent = []
+
+        class Fixture:
+            def command(self, command, **_kwargs):
+                sent.append(command)
+                return responses[command]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            hil.run_plan(Fixture(), args, directory, report)
+            self.assertEqual((directory / "array-before.bin").read_bytes(), original)
+            self.assertEqual((directory / "scratch-preimage.bin").read_bytes(), original[4:12])
+        self.assertEqual(report["outcome"], "FAIL")
+        self.assertEqual([row["outcome"] for row in report["results"]], ["PASS", "PASS", "FAIL", "NOT_RUN"])
+        self.assertIn("unchanged-update request-id=8", report["results"][2]["reason"])
+        self.assertEqual(report["cleanup"]["outcome"], "NOT_SENT")
+        self.assertEqual(sent, ["read 0 256", "read 4 8", "rw_suite 4 8 confirm"])
 
     def test_preflight_failure_never_cancels_foreign_work(self):
         class Fixture:

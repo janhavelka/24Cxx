@@ -1,7 +1,7 @@
 # Local library comparison
 
 The [2026-12-29 review](audit-review-2026-12-29.md) checks each CLI and
-host finding and records a remaining limitation in scratch validation.
+host finding and records the fix for contradictory scratch update results.
 
 This page is a dated snapshot. It records sibling-library audits made on
 2026-09-26 and 2026-10-11 and is not refreshed for each release: the sibling
@@ -41,7 +41,8 @@ The re-audit reproduced two false-pass risks in the old EEPROM collector:
 duplicate keys could hide errors, and contradictory transfer commit/accepted-byte
 evidence could be accepted. The runner now rejects duplicate fields and
 inconsistent counts or effects within individual transfers, including scratch
-transfers. It checks named scratch results separately from transfer records.
+transfers. The December follow-up also tied each changed and unchanged
+scratch update to its own transfer and readback.
 It also verifies stage statuses, diagnostic content, the saved scratch image
 before each programming command and the saved baseline hash before soaking.
 Read-only campaigns enforce unchanged physical write counts; soak checks also

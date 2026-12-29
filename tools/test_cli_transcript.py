@@ -7,7 +7,7 @@ import sys
 import tempfile
 import zlib
 
-from hil_runner import build_plan, parse_args, plain, run_plan, run_soak, validate_output
+from hil_runner import EvidenceError, build_plan, parse_args, plain, run_plan, run_soak, validate_output
 
 
 def capture(commands):
@@ -27,7 +27,53 @@ def capture(commands):
     return responses
 
 
+def expect_rejection(command, altered):
+    try:
+        validate_output(command, altered)
+    except EvidenceError as error:
+        return str(error)
+    raise AssertionError(f"{command} accepted inconsistent scratch update evidence")
+
+
+def check_unchanged_update(command, response, round_number):
+    validate_output(command, response)
+    # Keep the stage internally coherent while contradicting its named PASS.
+    checks = list(re.finditer(r"^Scratch check: name=unchanged-update result=PASS$", response, re.M))
+    end = checks[round_number - 1].start()
+    start = response.rindex("Transfer:", 0, end)
+    stage = response[start:end]
+    if not stage.startswith("Transfer: kind=VERIFIED_UPDATE "):
+        raise AssertionError(f"unexpected update stage for {command}")
+    request_id = re.search(r"request-id=(\d+)", stage)[1]
+    for before, after in (("accepted=0 ", "accepted=8 "),
+                          ("last-chunk-commit=NOT_APPLICABLE", "last-chunk-commit=ACCEPTED"),
+                          ("compared=8 skipped=8", "compared=8 skipped=0")):
+        if stage.count(before) != 1:
+            raise AssertionError(f"expected exactly one {before!r} in {command} round {round_number}")
+        stage = stage.replace(before, after)
+    reason = expect_rejection(command, response[:start] + stage + response[end:])
+    if "unchanged-update" not in reason or f"request-id={request_id}" not in reason:
+        raise AssertionError(f"missing update identity in {reason}")
+
+
 def main():
+    rw_cmd, mix_cmd = "rw_suite 4 8 confirm", "stress_mix 4 8 1 confirm"
+    repeat_cmd, fallback_cmd = "stress_mix 4 8 3 confirm", "stress_mix 255 1 1 confirm"
+    rw, mixed, repeated, fallback = capture([rw_cmd, mix_cmd, repeat_cmd, fallback_cmd])
+    check_unchanged_update(rw_cmd, rw, 1)
+    check_unchanged_update(mix_cmd, mixed, 1)
+    check_unchanged_update(repeat_cmd, repeated, 2)
+    validate_output(fallback_cmd, fallback)
+    if "compared=8 skipped=4" not in mixed or "name=current-fallback-read result=PASS" not in fallback:
+        raise AssertionError("modeled CLI did not exercise partial update and current-read fallback")
+
+    # Move the first intact pair to round two. Global counts and update order still match.
+    first = repeated.index("Transfer: kind=VERIFIED_UPDATE ")
+    end = repeated.index("Scratch check: name=presence-probe ", first)
+    second = repeated.index("Transfer: kind=VERIFIED_UPDATE ", end)
+    expect_rejection(repeat_cmd, repeated[:first] + repeated[end:second] + repeated[first:end] + repeated[second:])
+    print("[PASS] scratch updates reject contradictory writes and misplaced rounds")
+
     commands = [
         "color off", "version", "settings", "health", "read 0 256", "crc 0 256",
         "selftest", "read 255 1", "current 1", "watch 0 16 3 1", "stress 3",

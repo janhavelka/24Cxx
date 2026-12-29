@@ -1,9 +1,9 @@
 # Review of audit findings, 2026-12-29
 
 **None of the reported EEPROM driver defects remained open at `d298f17`.**
-One related issue remains in the Python qualification runner. It can accept
-an “unchanged update” as passing even when the transfer reports a write.
-The firmware checks that no bytes were accepted for writing.
+The review found one related issue in the Python qualification runner.
+The runner could accept an “unchanged update” as passing even when the
+transfer reported a write. The reproduction and resolution follow below.
 
 The original [September audit](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/docs/audit-2026-09-26.md#findings-and-fixes) and
 [October CLI audit](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/docs/library-comparison.md#cli-and-procedure-audit-2026-10-11)
@@ -25,8 +25,8 @@ and **rejected** identify claims that go beyond the evidence.
 ## Open issue in scratch validation
 
 [The host parser](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/tools/hil_runner.py#L370-L451)
-counts the named checks and transfer kinds separately. It validates each update
-as a general update, for which a write is legal. The
+at the reviewed revision counted named checks and transfer kinds separately.
+It validated each update as a general update, for which a write is legal. The
 [firmware check](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/examples/common/Eeprom24CxxCli.cpp#L623-L636)
 requires zero accepted bytes and a full skip for `unchanged-update`.
 
@@ -42,11 +42,20 @@ and `hil_runner.validate_output` for both `rw_suite 4 8 confirm` and
 | Named check | `unchanged-update` PASS | `unchanged-update` PASS |
 | Host verdict | Accepted | Accepted in error |
 
-The [existing synthetic fixture](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/tools/test_hil_runner.py#L39-L58)
-also reports two fully written updates. A focused fix would pair each named
-check with its transfer and reject the altered case in both suites. These
-replays establish a host validation gap. They provide no evidence of an
-unwanted EEPROM write or an incorrect result on a particular board.
+The [original synthetic fixture](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/tools/test_hil_runner.py#L39-L58)
+also reported two fully written updates. These replays establish a host
+validation gap. They provide no evidence of an unwanted EEPROM write or an
+incorrect result on a particular board.
+
+### Resolved on 2026-12-29
+
+The runner now matches each update check to its own full-window transfer in
+firmware order. The clean modeled responses above pass, including the mixed
+update that accepted four bytes and skipped four. The runner rejects both
+altered responses and a replay with only the third mixed round altered.
+The corrected fixture reports a full skip on the unchanged update. The
+offline plan test verifies that the contradictory reply fails the step
+and no subsequent command is sent.
 
 ## September findings
 
@@ -148,7 +157,7 @@ introduced at a time.
 | Finding | Verdict and evidence |
 | --- | --- |
 | Duplicate keys concealed failures | **Fixed.** The earlier parser accepted `status=TIMEOUT status=OK` on read and scratch transfers. `fields` now rejects duplicates and associates the two legitimate scratch detail values with their respective statuses. |
-| Contradictory transfer evidence | **Fixed for the reported cases.** The earlier parser accepted a read with one accepted write byte and a verified scratch write with an indeterminate commit. `validate_transfer_record` and `validate_stage_records` reject both. The open issue above concerns consistency across records. |
+| Contradictory transfer evidence | **Fixed for the reported cases.** The earlier parser accepted a read with one accepted write byte and a verified scratch write with an indeterminate commit. `validate_transfer_record` and `validate_stage_records` reject both. The December fix above checks consistency across update records. |
 | Backup checks | **Narrowed.** `run_plan` checks the saved image before each programming command. It cannot recheck the file between page writes inside that command. `run_soak` checks the baseline hash. |
 | Completion reports | **Supported.** Cleanup sets `finalized`. Read the outcome separately. A finalized report can still record failure or a skipped run. |
 

@@ -39,6 +39,7 @@ MODELS = {
 BANK_MASKS = {"24c04": 1, "24c08": 3, "24c16": 7, "24lc1025": 4, "m24m01": 1}
 ALIASES = {"dump": "read", "hexdump": "read", "selfcheck": "selftest", "cur": "current", "detect": "discover"}
 SCRATCH = {"rw_suite", "xfer_demo", "stress_mix", "randbench", "typed_demo"}
+SCRATCH_CHECK = re.compile(r"^Scratch check: name=([\w-]+) result=(PASS|FAIL)$", re.M)
 ACCEPTED = re.compile(r"^CLI accepted: command=(\w+) session=([1-9][0-9]*)(?=\n)", re.M)
 TERMINAL = re.compile(
     r"^CLI result: command=(\w+) session=([1-9][0-9]*) "
@@ -215,6 +216,23 @@ def validate_stage_records(output: str, transfer: dict) -> None:
                     number(data["skipped"]) + number(transfer["accepted"]) == requested, "inconsistent update comparison/skip evidence")
 
 
+def validate_scratch_update(stage: str, transfer: dict, role: str, start: int, length: int) -> None:
+    """Bind the named check to this update's already validated phase records."""
+    context = f"{role} request-id={transfer['request-id']}"
+    require(transfer["kind"] == "VERIFIED_UPDATE", f"{context} requires a verified update")
+    require(number(transfer["address"]) == start and number(transfer["requested"]) == length,
+            f"{context} must cover the entire scratch window")
+    # A presence probe can print a second check before the next transfer.
+    check = SCRATCH_CHECK.search(stage)
+    require(check is not None and check[1] == role, f"{context} missing or misplaced scratch check")
+    require(0 <= stage.find("\nWrite:") < stage.find("\nUpdate comparison:") <
+            stage.find("\nVerification:") < check.start(), f"{context} out-of-order update evidence")
+    if role == "unchanged-update":
+        # Stage validation already requires compared == skipped + accepted == requested
+        # and a last-chunk effect consistent with the accepted count.
+        require(number(transfer["accepted"]) == 0, f"{context} reported accepted write bytes")
+
+
 def validate_output(command: str, output: str, *, context: dict | None = None) -> dict:
     """Validate one complete command response; usable by host transcript tests.
 
@@ -378,12 +396,14 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         require(summary.get("primary") == "OK" and summary.get("restore") == "OK", "primary test or restoration failed")
         require(all(-0x80000000 <= number(summary.get(key, "invalid")) <= 0x7FFFFFFF
                     for key in ("primary-detail", "restore-detail")), "missing scratch status details")
-        require(number(summary.get("address", "-1")) == number(tokens[1]), "scratch address mismatch")
+        start = number(tokens[1])
+        require(number(summary.get("address", "-1")) == start, "scratch address mismatch")
         length = 28 if head == "typed_demo" else number(tokens[2])
         require(number(summary.get("length", "-1")) == length, "scratch length mismatch")
         require(number(suite.get("checks", "0")) > 0 and suite.get("failures") == "0", "scratch checks missing/failed")
-        checks = re.findall(r"^Scratch check: name=([\w-]+) result=(PASS|FAIL)$", clean, re.M)
-        require(len(checks) == number(suite["checks"]) and all(result == "PASS" for _, result in checks),
+        checks = SCRATCH_CHECK.findall(clean)
+        require(len(checks) == clean.count("Scratch check:") == number(suite["checks"]) and
+                all(result == "PASS" for _, result in checks),
                 "scratch named check count/failure mismatch")
         operations = fields(one_line(clean, "Scratch operations:"))
         require(set(operations) == {"reads", "writes", "fills", "updates", "verifies", "probes", "current", "current-skipped"},
@@ -392,17 +412,20 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         expected_checks = Counter({"out-of-range-no-transfer": 1, "backup": 1, "final-window": 1})
         expected_ops = dict(reads=0, writes=0, fills=0, updates=0, verifies=0, probes=0, current=0,
                             **{"current-skipped": 0})
+        # Transfer order after backup, before the final window read and restore.
+        steps = []
         if head in {"rw_suite", "xfer_demo"}:
             rounds = 8 if head == "rw_suite" else 4
-            expected_checks.update(["pattern-write", "pattern-read", "fill-5a", "pattern-verify"])
+            steps = ["pattern-write", "pattern-read", "fill-5a", "pattern-verify"]
             expected_ops.update(reads=3, writes=1, fills=1, verifies=1)
             if head == "rw_suite":
-                expected_checks.update(["fill-a5", "changed-update", "unchanged-update", "update-read"])
+                steps.extend(["fill-a5", "changed-update", "unchanged-update", "update-read"])
                 expected_ops.update(reads=4, fills=2, updates=2)
             else:
                 expected_checks.update({name: 7 for name in (
                     "zero-budget", "busy-admission", "stale-owner", "admission-no-transfer",
                     "retained-blocks-admission", "retained-owner", "retained-no-transfer", "exactly-once-result")})
+            expected_checks.update(steps)
         elif head == "typed_demo":
             rounds = 2
             expected_checks.update({"typed-write": 2, "typed-read": 2, "typed-le-values": 1, "typed-be-signed-values": 1})
@@ -415,13 +438,15 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
             rounds = number(tokens[3])
             skipped = number(operations["current-skipped"])
             require(skipped <= rounds, "too many skipped current-read checks")
-            expected_checks.update({name: rounds for name in (
-                "mixed-byte-write", "mixed-read", "mixed-fill", "mixed-verify", "changed-update",
-                "unchanged-update", "presence-probe", "current-pointer-seed")})
+            # The probe has no transfer record. The current read or its fallback
+            # occupies one transfer slot either way.
+            steps = ["mixed-byte-write", "mixed-read", "mixed-fill", "mixed-verify",
+                     "changed-update", "unchanged-update", "current-pointer-seed", "current-read"]
+            expected_checks.update({name: rounds for name in steps})
+            expected_checks["presence-probe"] = rounds
             if skipped:
                 expected_checks["current-fallback-read"] = skipped
-            if rounds != skipped:
-                expected_checks["current-read"] = rounds - skipped
+                expected_checks["current-read"] -= skipped
             expected_ops.update(reads=2 * rounds + 2 + skipped, writes=rounds, fills=rounds,
                                 updates=2 * rounds, verifies=rounds, probes=rounds, current=rounds - skipped,
                                 **{"current-skipped": skipped})
@@ -432,13 +457,17 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         transfers = [fields(one_line(stage, "Transfer:")) for stage in stages]
         require(len(transfers) == sum(expected_ops.values()) - expected_ops["probes"] - expected_ops["current-skipped"] + 1,
                 "scratch terminal stage count differs from executed operations")
-        for stage, result in zip(stages, transfers):
+        for index, (stage, result) in enumerate(zip(stages, transfers)):
             validate_transfer_record(result)
             validate_stage_records(stage, result)
             address = number(result.get("address", "-1"))
             requested = number(result.get("requested", "-1"))
-            require(number(tokens[1]) <= address and requested > 0 and address + requested <= number(tokens[1]) + length,
+            require(start <= address and requested > 0 and address + requested <= start + length,
                     "scratch stage extends beyond authorized window")
+            if steps and 0 < index < len(stages) - 2:
+                role = steps[(index - 1) % len(steps)]
+                if role in {"changed-update", "unchanged-update"}:
+                    validate_scratch_update(stage, result, role, start, length)
         ids = [number(result.get("request-id", "0")) for result in transfers]
         require(min(ids) > 0 and len(set(ids)) == len(ids), "duplicate/missing scratch stage request identity")
         expected_kinds = Counter({kind: expected_ops[key] for key, kind in (
@@ -447,7 +476,7 @@ def validate_output(command: str, output: str, *, context: dict | None = None) -
         require(Counter(result.get("kind", "") for result in transfers[:-1]) == expected_kinds,
                 "terminal stage kinds disagree with scratch operation counts")
         restored = transfers[-1]
-        require(restored.get("kind") == "VERIFIED_WRITE" and number(restored.get("address", "-1")) == number(tokens[1]) and
+        require(restored.get("kind") == "VERIFIED_WRITE" and number(restored.get("address", "-1")) == start and
                 number(restored.get("requested", "-1")) == length and number(restored.get("verified", "-1")) == length,
                 "restoration did not verify the entire original scratch window")
         require("Original scratch bytes observed by readback after restoration.\n" in clean,

@@ -6,6 +6,12 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The Python qualification runner now checks each `rw_suite` and `stress_mix`
+  update against its own transfer. It rejects an `unchanged-update` PASS
+  that reports any bytes accepted for writing.
+
 ## [1.1.1] - 2026-12-08
 
 ### Fixed
