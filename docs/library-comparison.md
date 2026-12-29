@@ -1,5 +1,8 @@
 # Local library comparison
 
+The [2026-12-29 review](audit-review-2026-12-29.md) checks each CLI and
+host finding and records a remaining limitation in scratch validation.
+
 This page is a dated snapshot. It records sibling-library audits made on
 2026-09-26 and 2026-10-11 and is not refreshed for each release: the sibling
 revisions, versions and directory contents below are those inspected then, and
@@ -36,9 +39,11 @@ CLI review; the other inspected revisions are recorded in its table.
 
 The re-audit reproduced two false-pass risks in the old EEPROM collector:
 duplicate keys could hide errors, and contradictory transfer commit/accepted-byte
-evidence could be accepted. Both now fail validation, including within scratch
-suites. The runner also verifies stage statuses, diagnostic content, durable
-scratch bytes before each write and the saved baseline hash before soaking.
+evidence could be accepted. The runner now rejects duplicate fields and
+inconsistent counts or effects within individual transfers, including scratch
+transfers. It checks named scratch results separately from transfer records.
+It also verifies stage statuses, diagnostic content, the saved scratch image
+before each programming command and the saved baseline hash before soaking.
 Read-only campaigns enforce unchanged physical write counts; soak checks also
 reject new physical transfer failures. Every finite step is checkpointed, and a
 report is complete only after cleanup sets `finalized: true`.
@@ -70,8 +75,9 @@ and replace queued data after a disconnect, Arduino S2's default CDC policy
 includes waiting/reboot triggers, and the native IDF secondary USB console is
 output-only. The examples now select their actual input/output backend explicitly
 and expose queue/loss/connection telemetry. SDK receive-loss observability is
-reported separately from the overflow count. Console backpressure never suspends
-physical programming waits or whole-job deadlines. The Python collector no
+reported separately from the overflow count. While the owner calls `tick()`,
+passive write timing and whole-job deadlines continue under backpressure.
+Readiness probes wait until the owner can advance the job. The Python collector no
 longer retains every completed session ID or repeatedly scans its entire growing
 response buffer; incremental framing and modular session order keep long runs
 bounded. The [hardware guide](hardware-validation.md) records exact control-line
@@ -101,13 +107,13 @@ sibling repositories were read-only references.
 
 | Finding in EEPROM CLI | Applicable sibling evidence | Resolution |
 | --- | --- | --- |
-| An immediate prompt only acknowledged parsing; no whole-command terminal existed | LDC and LSM collectors correlate admitted jobs with terminal results; sensor collectors reject partial replies | Correlated `CLI accepted` / `CLI result` records encompass complete scans, streamed reads, repeats and scratch restoration; marker framing separates synchronous replies |
+| The prompt preceded asynchronous completion and later summaries lacked a common job identifier | LDC and LSM collectors correlate admitted jobs with terminal results; sensor collectors reject partial replies | Correlated `CLI accepted` / `CLI result` records encompass complete scans, streamed reads, repeats and scratch restoration; marker framing separates synchronous replies |
 | No physical test collector | Every inspected sibling has a serial HIL workflow | Read-only default runner with explicit target expectations, bounded capture, complete payload/CRC validation, structured reports and transcripts; programming needs an explicit scratch window and durable preimage |
 | `stress_mix` only alternated write patterns | MB85RC's mixed tests exercise distinct memory operations | Full mixed cycles exercise EEPROM-relevant operations with separate operation counters |
-| `randbench` checked only the written byte | MB85RC keeps a shadow window and independent random reads | Independent expected contents, random reads and final whole-window comparison detect collateral corruption before restoration could conceal it |
+| `randbench` checked only the written byte before restoration | MB85RC keeps a shadow window and independent random reads | Independent expected contents, random reads and a final comparison detect remaining corruption within the scratch window before restoration |
 | `typed_demo` only encoded three unsigned values | MB85RC round-trips signed, unsigned, IEEE and boolean values | Explicit encoded layouts are read back and decoded; boundary guards remain bus-silent |
-| `xfer_demo` was an ordinary verified write | MB85RC checks zero-budget polls, backpressure and retained results | Named admission, budget, stale-owner and retained-result checks accompany actual memory operations |
-| Always-on polling prevented controlled bench inspection | SHT3x and INA3221 have manual owner-step controls | `job auto`, `job step`, cancellation, timeout and retained command results expose scheduling without a second bus owner |
+| `xfer_demo` wrapped a verified write in backup and restoration | MB85RC checks zero-budget polls, backpressure and retained results | Named admission, budget, stale-owner and retained-result checks accompany actual memory operations |
+| Progress and stop were available, but automatic polling lacked single-step control | SHT3x and INA3221 have manual owner-step controls | `job auto`, `job step`, cancellation, timeout and retained command results expose scheduling without a second bus owner |
 
 The executable transcript test runs the real shared C++ CLI against the host
 EEPROM fixture and validates its output with the same Python evidence parser

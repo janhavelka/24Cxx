@@ -31,7 +31,7 @@ REFERENCED_BY_RELATION = NO
 REFERENCES_RELATION    = NO
 STRIP_CODE_COMMENTS    = NO
 
-INPUT                  = README.md CHANGELOG.md docs/README.md docs/integration.md docs/field-helpers.md examples/README.md docs/validation.md docs/hardware-validation.md docs/reference/README.md docs/provenance.md docs/library-comparison.md docs/audit-2026-09-26.md docs/archive/tmp1x2-reference/README.md docs/archive/tmp1x2-reference/ti-e2e/tmp112-shutdown-sequencing.md include
+INPUT                  = README.md CHANGELOG.md docs/README.md docs/integration.md docs/field-helpers.md examples/README.md docs/validation.md docs/hardware-validation.md docs/reference/README.md docs/provenance.md docs/library-comparison.md docs/audit-2026-09-26.md docs/functional-audit-2026-12-25.md docs/audit-review-2026-12-29.md docs/archive/tmp1x2-reference/README.md docs/archive/tmp1x2-reference/ti-e2e/tmp112-shutdown-sequencing.md include
 IMPLICIT_DIR_DOCS      = NO
 FILE_PATTERNS          = *.h *.md
 RECURSIVE              = YES

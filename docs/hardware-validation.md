@@ -97,6 +97,10 @@ It runs `rw_suite`, `xfer_demo`, `stress_mix`, `randbench` and `typed_demo`,
 requiring every named check, expected operation count, correlated completion,
 coherent accepted/completed/verified counts, write-commit and stage evidence,
 and verified restoration. Duplicate evidence fields are rejected.
+The host checks transfer counts and named checks separately. It can accept
+an `unchanged-update` PASS alongside a transfer reporting writes. The firmware
+checks that all bytes were skipped. See the [offline reproduction](audit-review-2026-12-29.md).
+
 Typed testing requires at least 28 authorized bytes;
 smaller windows explicitly report it as skipped. Each suite is followed by an
 independent scratch comparison; a final full-array comparison detects changes

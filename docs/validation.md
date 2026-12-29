@@ -551,9 +551,9 @@ and fixes. No board was flashed and no physical EEPROM/WP result is claimed.
   against an EEPROM model, transport tests exercise the firmware helpers, and
   field helpers exercise typed storage, CRC, update and bounded blocking waits.
 - Managed PlatformIO `test -e native`: all four suites are discovered and pass,
-  reporting 27 test cases (24 core groups, CLI, transport and helpers). Previously the
-  nonstandard CLI directory was silently skipped; all suites now use test_*
-  directories.
+  reporting 27 test cases (24 core groups, CLI, transport and helpers). The
+  earlier PlatformIO configuration explicitly ignored `cli` while CTest ran it.
+  All suites now use `test_*` directories.
 - Managed PlatformIO `run -e native_core_no_arduino`: strict compile/link passes
   with no Arduino, Wire or ESP-IDF include paths or dependencies.
 - `python tools/check_contracts.py`: release metadata and framework boundaries pass.

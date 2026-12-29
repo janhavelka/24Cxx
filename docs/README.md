@@ -14,10 +14,15 @@ Current guides:
 - [Source provenance](provenance.md)
 - [Changelog](../CHANGELOG.md)
 
-Dated records, not refreshed for each release:
+## Audit records
+
+The [review of audit findings, 2026-12-29](audit-review-2026-12-29.md)
+covers each finding, the supporting tests and the remaining host validation
+issue.
 
 - [2026-09-26 audit findings and parity matrix](audit-2026-09-26.md)
 - [Local I2C library comparison, 2026-10-11](library-comparison.md)
+- [Functional bug audit, 2026-12-25](functional-audit-2026-12-25.md)
 
 The complete checkout includes vendor reference material, host tools (`tools/`)
 and tests. Release packages omit them, together with vendor binaries and the
