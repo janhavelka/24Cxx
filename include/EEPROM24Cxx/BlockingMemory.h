@@ -16,19 +16,19 @@ using WaitMsFn = void (*)(uint32_t milliseconds, void* user);
 
 /// @brief Optional synchronous facade over the cooperative driver.
 ///
-/// Optional synchronous field facade over the cooperative driver. Every method
-/// is called by the serialized bus owner. The facade owns neither bus nor driver.
-/// Memory methods finish and consume their own result before returning; borrowed
-/// input/output is no longer retained on any return. They never retry a failed
-/// write. Writes wait for tWR; use writeVerify/update when readback is needed.
-/// Config.nowMs and a bounded application wait callback are required. Logical
-/// deadlines cannot preempt a physical callback or a blocked application wait.
+/// The serialized bus owner calls every method. The facade owns neither bus
+/// nor driver. It consumes each admitted result and releases borrowed buffers
+/// before returning. Successful writes wait for the programming cycle to finish.
+/// Failed writes are never retried. Use writeVerify(), fillVerify() or update()
+/// with verification for readback.
 ///
-/// Each memory method validates its deadline (1..0x7FFFFFFF ms), admits one
-/// driver request with that deadline, then alternates poll() with one-callback
-/// budget and a 1 ms application wait until the result is terminal. If the
-/// clock stops advancing for 1024 consecutive waits, the request is ended with
-/// an owner timeout. Admission failures such as BUSY are returned unchanged.
+/// Memory methods require Config::nowMs, a bounded application wait callback
+/// and a deadline of 1..0x7FFFFFFF ms. Each request alternates one-callback
+/// polls with 1 ms waits. crc32() shares one deadline across its read requests.
+/// waitUntilReady() advances time without admitting a request or accessing the
+/// bus. A stalled clock causes a timeout after 1024 consecutive waits. Deadlines
+/// cannot preempt a physical callback or a blocked wait. Admission failures
+/// such as BUSY are returned unchanged.
 class BlockingMemory {
  public:
   static constexpr uint32_t DEFAULT_TIMEOUT_MS = 1000; ///< Default per-call deadline in milliseconds.

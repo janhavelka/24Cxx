@@ -1,16 +1,12 @@
 # Hardware validation
 
-This guide covers the host tools for physical tests, the console settings, the
-manual fault procedures and the bench checklist. Results are in
-[validation results](validation.md#summary): two serial-only sessions on one
-ZD24C02B-MAGMT and ESP32-S3 board, on
-[2026-12-04](validation.md#physical-bench-validation-2026-12-04) (Arduino
-example, 100 kHz to 1 MHz, one-hour soak) and
-[2026-12-05](validation.md#physical-bench-validation-2026-12-05) (Arduino and
-native ESP-IDF examples, 8-hour soaks). [Bench coverage](hardware-validation.md#bench-coverage) lists
-what they covered and what is still open. Neither those runs nor the host tests,
-which use a modeled EEPROM, establish voltage margins, real write timing, WP
-behavior, endurance or recovery after power interruption.
+Use this guide to plan a serial qualification run or a manual fault test.
+The [validation results](validation.md#summary) cover a single ESP32-S3 board
+with a ZD24C02B-MAGMT. Bench tests on December 4–5, 2026 exercised both
+examples. On December 7–8 the Arduino example also completed a 24-hour
+read-only soak. All observations came from the serial console.
+The [bench checklist](hardware-validation.md#bench-coverage) identifies the electrical, WP,
+power-loss and other trials that still need separate hardware evidence.
 
 | Tool | Use |
 | --- | --- |
@@ -117,9 +113,11 @@ host command and must suit the fitted geometry, serial speed and chosen
 repetition counts. With `--include-guards`, a whole-array window gives the
 81-step campaign recorded on 2026-12-04.
 
-Any failure stops the campaign without retry or automatic restoration. A
-truncated response, missing completion, reset or serial failure is
-`INCONCLUSIVE`; valid firmware evidence reporting failure is `FAIL`. `PASS`
+Any failure stops the campaign without retry or automatic restoration.
+If the host cannot establish a complete response because of a missing
+completion, reset or serial failure, the outcome is `INCONCLUSIVE`.
+A complete response with missing or contradictory evidence, or an explicit
+firmware failure, produces `FAIL`. `PASS`
 means the recorded serial procedure met its checks. It does not establish
 electrical timing, retention, endurance or power-cut behavior. Dry runs are
 `NOT_RUN`, and reports retain skipped/not-run procedures. Exit codes are zero
@@ -262,9 +260,11 @@ and [SDK console configuration](https://github.com/espressif/esp-idf/blob/v5.3.2
 Run these on the same disposable region with an external backup. Capture
 terminal results and physical bus traces together; these deliberately failing
 procedures are separate from the runner's successful campaign.
-`tools/hil_bench.py procedures` automates the serial part of every row except
-hardware WP and disconnects, and its `bench` mode covers the current-address
-row; neither captures bus traces.
+`tools/hil_bench.py procedures` automates the scheduler and recovery checks
+on a working bus. The `bench` mode also exercises the Zetta pointer wrap
+when the entire chip is authorized for programming. WP, disconnects, injected
+faults and recovery from stuck lines require separate trials. Neither mode
+captures bus traces.
 
 | Procedure | Commands/actions | Required observation |
 | --- | --- | --- |
@@ -290,7 +290,7 @@ and evidence checks. It has four modes:
 
 | Mode | What it does |
 | --- | --- |
-| `bench` | Scans, repeated full reads, selftests, a current-address read and read stress, with the firmware's `elapsed-ms` timings. With a write window it adds verified fills, a page-crossing `wverify`, equal and one-byte `uverify`, the Zetta last-byte wrap (whole-array window only) and the five scratch suites, each followed by a full read. |
+| `bench` | Scans, full reads, selftests, supported current reads and read stress. A write window adds verified fills, `wverify` (which can cross pages), equal and one-byte-change `uverify`, and scratch suites followed by full reads. The Zetta pointer wrap requires the whole array and current-read support. `typed_demo` runs for windows of at least 28 bytes, at both ends if distinct. |
 | `procedures` | The [manual procedures](hardware-validation.md#manual-scheduler-and-fault-procedures) without WP and disconnects: admission and stepping, cancel and owner timeout during programming, deadline, timed wait and chunk limits, equal update, command coverage, `stop`, `recover` and `iface_reset`. `--absent-address`, `--tight-timeout-ms` and `--alt-model` add the absent-target NACK/OFFLINE, tight-timeout and same-capacity profile procedures. |
 | `soak` | A seeded random mix of fills, writes, updates, scratch suites, stress, selftests and partial reads for `--seconds` or `--hours`. A full read follows every programming step. Scan, health and counters are checked every `--scan-interval` seconds (default 300). |
 | `timeouts` | For each `--timeouts` value (default 1,2,3,5), rebinds with that transaction timeout and runs selftests and a read stress, counting failures and framework core logs such as `[E][esp32-hal-i2c-ng.c:372]`. With a write window it also runs a verified fill. Then restores the original timeout. |
@@ -307,15 +307,18 @@ and `--scratch-length` (1..256 bytes). Without it, `bench`, `procedures` and
 command before sending it, and the final `xfer_stats` must show no physical
 write. `soak` always needs the opt-in. Every mode saves the whole array as
 `array-before.bin` right after its preflight checks, before any programming.
-When a run completes, the tool restores the window with `uverify` and compares
-the whole array with `array-before.bin`.
+After a completed run that sent programming commands, the tool uses
+`uverify` if its expected window contents differ from the original. It then
+reads and compares the entire array with the saved image. Read-only runs
+finish by checking idle state, health, counters and available telemetry.
 
-The first failed check stops the run; nothing is retried or restored. A
-stopped procedure can leave `job auto 0`, a deadline, changed limits, timeout,
-address or model, or a retained scratch backup: check `job`, `deadline`,
-`settings` and `scratch` before continuing. In the timeout sweep, a failed
-selftest or stress is recorded and the sweep continues; a failed verified fill
-stops it.
+A failed check normally stops the run without retry or automatic restoration.
+The timeout sweep records selftest and stress failures and continues collecting
+measurements, but the final outcome is still `FAIL`. A failed verified fill
+stops the sweep immediately. An interrupted procedure can leave automatic
+polling disabled, a deadline, changed limits, timeout, address or model, or
+a retained backup. Inspect `job`, `deadline`, `settings` and `scratch` before
+continuing.
 
 These commands follow the 2026-12-05 runs on the bench board, a ZD24C02B
 strapped at 0x54 on a bus shared with devices at 0x2A, 0x3C, 0x4B, 0x50 and
@@ -386,18 +389,21 @@ $env:PLATFORMIO_BUILD_SRC_FLAGS = "-DEEPROM24CXX_I2C_FREQUENCY_HZ=1000000"
 .\scripts\pio.cmd run -e esp32s3dev
 ```
 
-`scripts/generate_version.py` runs twice per build. The `pre:` run syncs
-`Version.h`; the `post:` run adds the build time and git commit only to project
-sources. The framework and libraries keep stable flags, so a repeat build
-recompiles only the project files. Changing the build directory or global
-`build_flags` still compiles the framework once for that directory.
+The root PlatformIO project runs `scripts/generate_version.py` twice per
+build. The `pre:` phase syncs `Version.h`, `idf_component.yml` and `Doxyfile`.
+The `post:` phase adds build metadata to project sources. The native ESP-IDF
+example's PlatformIO project handles both jobs in its `pre:` script. Repeat
+builds can reuse the compiled framework while its flags and build directory
+stay unchanged.
 
 PlatformIO projects with different platform pins share one package folder, so
 building another project can replace the Arduino core package. When the
 installed core package has no `idf_component.yml`, pioarduino's component
 manager rewrites this repository's root `idf_component.yml` with sorted keys
-and leaves `idf_component.yml.orig`. If that happens, restore the file from Git
-and delete the `.orig`; `generate_version.py check` fails on the rewritten file.
+and leaves `idf_component.yml.orig`. If that happens, compare both files with
+the tracked version and preserve any local edits while undoing the rewrite.
+Check the result with `python scripts/generate_version.py check` before
+removing the redundant copy.
 
 Both examples pass `timeout` to ESP-IDF's I2C driver, which counts in whole
 RTOS ticks and rounds down. A raw value could therefore expire early. On the
@@ -493,9 +499,8 @@ python -m esptool --chip esp32s3 --port COM5 --after watchdog_reset write_flash 
     START and the final STOP. Verify bounded failure, pointer invalidation and
     the post-STOP wait before subsequent I2C access on both frameworks.
 
-Coverage from the 2026-12-04 and 2026-12-05 sessions, all serial-only on the
-ESP32-S3 bench board (Arduino example on both days, native ESP-IDF example on
-2026-12-05):
+The table summarizes the December 4–5, 2026 serial sessions on the ESP32-S3
+bench board and the operator's December 8 identification notes.
 
 | Item | Covered | Still open |
 | --- | --- | --- |

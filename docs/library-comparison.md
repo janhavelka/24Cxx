@@ -49,9 +49,10 @@ Read-only campaigns enforce unchanged physical write counts; soak checks also
 reject new physical transfer failures. Every finite step is checkpointed, and a
 report is complete only after cleanup sets `finalized: true`.
 
-The comparison retains EEPROM-specific limits: programming needs an explicit
-scratch window, a durable backup and readback restoration; timed soak remains
-read-only. No automatic reconnect, reset, replay or recovery is introduced.
+The qualification runner requires an explicit scratch window, a durable
+backup and readback restoration for programming. Its timed soak is read-only.
+The separate `hil_bench.py soak` command mixes reads and writes and requires
+programming opt-in. Neither tool automatically reconnects or replays writes.
 AT21CS11 `cfc0eaa` supplied additional EEPROM mutation semantics but has no Python
 HIL runner and uses single-wire signaling. Offline validation here uses actual
 modeled C++ CLI transcripts and injected failures; it is not a sibling replay
@@ -68,7 +69,7 @@ collectors and console implementations. Applicable patterns and their limits:
 | LDC161x | Topic/per-command help with explicit command contracts | One help catalogue, canonical aliases, filtered topics, quickstart and group ownership/effect notes |
 | TCA9548A and OPT4001 | Per-address scan errors and discovery independent of driver binding | EEPROM-range `detect`, explicit address probes, legal base/bank coverage, absent/error distinction; no fabricated chip identity |
 | INA3221 | Timed host soak with health/latency reporting | Saved-baseline reads and CRC, fixed aggregate metrics and bounded rotating logs; no duration-sized sample lists |
-| MB85RC | Memory stress and HIL operation coverage | Paired rotating read stress plus independently checked whole-array pre/post images; EEPROM soak excludes repeated programming/recovery |
+| MB85RC | Memory stress and HIL operation coverage | Paired rotating read stress and independent whole-array comparisons. The qualification runner's soak is read-only. |
 | FieldCore-node SerialCli | Direct SDK USB driver, bounded console work and explicit ownership | One console owner, zero-wait partial writes, fixed staging, backpressure, explicit S2/S3 transport configuration |
 
 The USB source review found that Arduino S3's HWCDC writer can wait repeatedly
@@ -127,7 +128,9 @@ collectors accept a prompt or generic non-error output; those are insufficient
 for asynchronous EEPROM jobs. Some FRAM campaigns write by default or continue
 after a backup failure. EEPROM qualification defaults to read-only work and
 never programs after a failed backup or automatically retries an uncertain write.
-Physical programming NACKs and scan absence are distinct from tracked failures.
+Only an address NACK inside an active ACK-poll window counts as expected
+write-busy evidence. Scan probes bypass driver health. Ordinary transfer
+NACKs remain failures.
 
 Command spelling remains compatible where applicable. `timeout` controls a
 physical callback; `deadline` controls a whole CLI job. `stats reset` retains its

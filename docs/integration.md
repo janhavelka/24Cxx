@@ -52,9 +52,11 @@ longer than `Config::i2cTimeoutMs`. ESP-IDF also applies the timeout to every
 wait inside one call (bus lock, each chunk, completion). An ESP32 callback is
 therefore not strictly bounded by that value.
 
-Clockless write waits rely on that bound. On such platforms, either supply
-`Config::nowMs`, as the examples do, or raise `Config::writeCycleMs` by the
-expected overrun.
+Without a clock hook, the driver budgets `i2cTimeoutMs` for **each** callback
+in the current poll through the write. This protects the programming wait
+only if each callback actually returns within that bound. If a controller
+can exceed it, supply `Config::nowMs` as the examples do. The driver can then
+start the wait from the time observed after the write callback returns.
 
 Current-address access requires explicit `supportsCurrentAddressRead = true`.
 Then `i2cWriteRead` must also accept a null TX pointer with zero TX length and
@@ -97,17 +99,17 @@ a nonempty range fitting one bank and RX transaction. The optional
 using an application-owned wait callback.
 
 `startRead`, `startCurrentRead`, `startWrite`, `startFill`, `startUpdate` and
-`startVerify` admit one operation without
-I2C. An OK admission does not mean the transfer completed. `poll(nowMs, budget)`
+`startVerify` admit one operation without I2C. An OK admission does not mean
+the transfer completed. `poll(nowMs, budget)`
 performs at most the given number of physical callbacks. The owner schedules
 polling and consumes the retained terminal result once with `takeResult()`.
 New work cannot overwrite an active request or an unconsumed terminal result.
-Caller buffers remain valid throughout an active operation; write/verify input
-must remain unchanged. Addressed zero-length requests are valid no-ops at an
+Keep buffers valid throughout the operation and leave write, update and
+verification inputs unchanged. Addressed zero-length requests are valid no-ops at an
 address up to and including capacity. Zero-length current reads still require
 the pure-read transport capability and a known pointer.
 
-The sibling-compatible `requestRead`, `requestWrite`, `requestFill` and
+The sibling-compatible `requestRead`, `requestWrite`, `requestFill`,
 `requestVerify`, `requestCurrentRead` and `requestUpdate` names use the same
 scheduler. Explicit-ID overloads accept
 `1..0x7FFFFFFF`; `start*` and unqualified requests allocate upper-half IDs.
@@ -137,10 +139,11 @@ preserves accepted bytes and the physical write-cycle barrier. The existing
 `poll`/`cancel`/`takeResult` methods remain available to a serialized owner
 that does not need ID checks.
 
-STOP starts the physical programming cycle. Without a probe, the driver waits
-its documented maximum plus a millisecond quantization margin. With the optional
-ACK probe, an active write requires an ACK; a continued NACK at or beyond the
-write-cycle deadline fails the operation. Cancellation/timeout cannot undo an
+STOP starts the physical programming cycle. The timed wait includes the
+configured maximum, a 1 ms margin and any clockless callback allowance.
+An active write using ACK polling can finish earlier on ACK. Only an address
+NACK with zero transferred bytes before the deadline counts as busy. At or
+after the deadline, a NACK fails the operation. Cancellation or timeout cannot undo an
 already accepted page. `cancel()` and `end()` are bus-silent and preserve that
 pending physical-cycle barrier; advance time through `tick()`/`poll()` before
 rebinding or admitting more work. A terminal or ended operation's barrier can
@@ -153,10 +156,10 @@ through another instance to bypass a pending write cycle.
 | Field | Meaning |
 | --- | --- |
 | requestId | Correlation token retained through terminal completion and end |
-| bytesAccepted | Whole write chunks acknowledged by the transport; not proof WP allowed storage |
+| bytesAccepted | Payload bytes in fully accepted write chunks, including a failed callback that supplied conclusive acceptance evidence |
 | bytesCompleted | Successful read/work prefix; writes count programming-completed chunks and updates also count skipped chunks |
 | bytesVerified | Prefix read back equal to the requested contents |
-| bytesCompared / bytesSkipped | Update comparison bytes and matching bytes that needed no programming |
+| bytesCompared / bytesSkipped | Successful comparison bytes and bytes in wholly matching chunks skipped by an update |
 | comparisonAttempted / compareStatus | Whether an update comparison ran and its latest transport outcome |
 | writeCommit | Aggregate NOT_APPLICABLE, NOT_COMMITTED, ACCEPTED, INDETERMINATE or VERIFIED effect evidence |
 | lastChunkCommit | Effect evidence for the most recent physical write chunk |
@@ -164,7 +167,10 @@ through another instance to bypass a pending write cycle.
 | status / writeStatus | Overall completion versus the most recent physical write result |
 | verificationAttempted / verifyStatus | Whether readback was attempted and its most recent transport/content outcome |
 
-A failed transaction can leave an accepted prefix and an uncertain current page.
+A failed transaction can leave earlier writes accepted and the current page
+uncertain. A callback can also report a timeout, bus error or I/O error after
+the entire payload was accepted. Check the overall status even when
+`bytesAccepted` equals the requested length.
 Never retry the entire request automatically. Read back after settling, reconcile
 with the intended data and let the application decide whether to program again.
 Verify mismatch is not proof that WP is asserted: wiring, faults and other owners
@@ -213,7 +219,7 @@ static message. `errorName()`/`toString()` give the symbolic name.
 | INVALID_PARAM | Null buffer, owner request ID outside `1..0x7FFFFFFF`, deadline of 2^31 ms or more, `readOnce` not fitting one transaction, unknown or invalidated current pointer |
 | ADDRESS_OUT_OF_RANGE | Range beyond the selected capacity, or a current read crossing a bank |
 | BUSY | Active work, an unconsumed result, a pending write cycle or a mismatched request ID; `detail` is a `BusyDetail`: TRANSFER_ACTIVE (2), RESULT_PENDING (7), REQUEST_ID_MISMATCH (8), WRITE_CYCLE (10) |
-| NO_RESULT | Nothing to poll, cancel, time out or take |
+| NO_RESULT | No transfer to poll, cancel or time out, or no terminal result to take |
 | CANCELLED | `cancel()`/`cancelTransfer()`, or `end()` during active work |
 | TIMEOUT | Logical or owner deadline (`timeoutMs`, `timeoutTransfer()`); not a bus timeout |
 | VERIFY_MISMATCH | Readback differs; `detail` is the request-relative offset |
@@ -287,7 +293,8 @@ needs longer. A smaller preset page remains safe on a part whose page size it
 divides (for example the 8-byte `C02` page on a 16-byte-page 24C02), at the cost
 of more write cycles. `C02` has the Zetta geometry but uses the generic pointer
 tracking described in the [field helper guide](field-helpers.md#current-address-reads).
-The CLI `model`/`variants` command prints the same values.
+The CLI `variants` command lists the presets and legal bases. The `model`
+command without an argument also prints staged and active settings.
 
 For other confirmed layouts, set `variant = DeviceVariant::CUSTOM` and fill
 `Config::customGeometry`. `bind()` accepts it only when capacity and page size

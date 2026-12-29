@@ -2,7 +2,7 @@
 
 The requested part is **Zetta ZD24C02B-MAGMT**, a 256-byte I2C EEPROM. This archive contains the primary manufacturer documents used for the driver and a bounded survey of manufacturer source repositories. It covers the Zetta 24Cxx catalogue from 2 Kbit through 1 Mbit, plus representative Microchip, onsemi, Giantec and ROHM parts. ST and Renesas documents were also inspected online; download failures are recorded, not presented as archived PDFs. It is not an exhaustive inventory of every manufacturer, suffix, revision or Git repository.
 
-All archived vendor source is for reference only and must remain excluded from library and example builds. The implementation does not depend on vendor SDKs.
+The PlatformIO package includes this index. The linked local documents, extracts and source files are available in the repository checkout. Archived vendor source is for reference only and stays out of library and example builds.
 
 ## Exact target: ZD24C02B-MAGMT
 
@@ -12,7 +12,7 @@ Source: [Zetta's EEPROM catalogue](http://www.zettadevice.com/detail_10.html), [
 |---|---|---|
 | Capacity | 2 Kbit = 256 bytes, offsets 0x00-0xFF | 1, 4 |
 | Page size | **8 bytes**; crossing a page wraps within the same page | 1, 8 |
-| Address | 7-bit `0x50 | (A2 << 2) | (A1 << 1) | A0` | 2, 6 |
+| Address | 7-bit `0x50` to `0x57`, with A2, A1 and A0 selecting bits 2, 1 and 0 | 2, 6 |
 | Memory address | One byte, transmitted after the device address | 6-9 |
 | Write cycle | STOP starts internal programming, maximum 5 ms; device does not ACK while busy | 7-8, 13 |
 | Read | Random read uses an address write followed by repeated START; sequential reads increment internally | 9-10 |
@@ -44,7 +44,7 @@ These EEPROMs have a byte array and an internal address pointer. Ordinary memory
 
 A successful write transfer only proves the bus transaction was accepted. It does not prove that programming completed or that WP was low. Check readiness after the write and read back when confirmation matters. WP behavior differs: some devices accept the transaction but suppress programming; Renesas R1EX24002A instead documents a NACK on the data byte when WP is high.
 
-Write chunks must stop at the configured page boundary and the transport's payload limit. The address prefix consumes transport buffer space. Read chunks should stop at bank boundaries as well as transport limits; do not assume every multi-address EEPROM rolls reads into the next bank. Never wrap a user request at the end of the array. After an interrupted transfer or power loss, previously transferred bytes may already have been programmed; a transport error cannot establish rollback.
+Split writes at page and bank boundaries and at the transport payload limit. The address prefix consumes transport buffer space. Read chunks should stop at bank boundaries as well as transport limits; do not assume every multi-address EEPROM rolls reads into the next bank. Never wrap a user request at the end of the array. After an interrupted transfer or power loss, previously transferred bytes may already have been programmed; a transport error cannot establish rollback.
 
 The following are representative geometries, **not a universal guarantee for every similarly named part**. Conservative smaller page chunks remain usable when they divide the physical page size. Voltage, clock, endurance, write timing and address-pin decoding must still be checked for the exact part.
 
@@ -65,7 +65,7 @@ The following are representative geometries, **not a universal guarantee for eve
 | ZD24C1MA / ST M24M01-R/DF | 131,072 | 256 | 2, MSB first | **bit 0 = offset bit 16** |
 | Microchip 24AA/LC/FC1025 | 131,072 | 128 | 2, MSB first | **bit 2 = offset bit 16** |
 
-The driver's presets are listed in the [integration guide](../integration.md#presets-and-custom-geometry). They use one layout per density, so a generic preset can have a smaller page than the table above (the `C02` preset uses 8-byte pages); a smaller page is safe only where it divides the physical page size. There is no ZD24C1MA preset: its layout matches the ST M24M01 preset, but select it only after checking the fitted part's datasheet.
+The driver's presets are listed in the [integration guide](../integration.md#presets-and-custom-geometry). A generic preset can use a smaller page than the fitted device. For example, `C02` uses 8-byte pages. The two 1-Mbit presets differ in both page size and bank selection. The ZD24C1MA layout matches the ST M24M01 preset. Check the fitted part's datasheet before selecting a preset.
 
 The [ZD24C1MA addressing figure](datasheets/zetta-zd24c1ma-page7.png) was visually checked. Microchip 24XX1025 has an additional A2-pin wiring requirement (tie high) and cannot sequentially read across its 64-KiB halves. Its bank layout must remain separate from the Zetta layout.
 

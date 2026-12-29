@@ -22,7 +22,9 @@ has a concrete cause and the current code addresses it. **Added** covers
 capabilities or checks that the old implementation never promised. **Narrowed**
 and **rejected** identify claims that go beyond the evidence.
 
-## Open issue in scratch validation
+<a id="open-issue-in-scratch-validation"></a>
+
+## Scratch validation defect and resolution
 
 [The host parser](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/tools/hil_runner.py#L370-L451)
 at the reviewed revision counted named checks and transfer kinds separately.
@@ -40,7 +42,7 @@ and `hil_runner.validate_output` for both `rw_suite 4 8 confirm` and
 | Last chunk commit | `NOT_APPLICABLE` | `ACCEPTED` |
 | Skipped bytes out of 8 | 8 | 0 |
 | Named check | `unchanged-update` PASS | `unchanged-update` PASS |
-| Host verdict | Accepted | Accepted in error |
+| Host verdict at `d298f17` | Accepted | Accepted in error |
 
 The [original synthetic fixture](https://github.com/janhavelka/24Cxx/blob/d298f177022b581d4babe24a6fd042a9d8c8a3a4/tools/test_hil_runner.py#L39-L58)
 also reported two fully written updates. These replays establish a host
@@ -49,8 +51,9 @@ incorrect result on a particular board.
 
 ### Resolved on 2026-12-29
 
-The runner now matches each update check to its own full-window transfer in
-firmware order. The clean modeled responses above pass, including the mixed
+Commits `198acd5` and `5ce24f3` tied each update check to its own full-window
+transfer in firmware order within the command session.
+The clean modeled responses above pass, including the mixed
 update that accepted four bytes and skipped four. The runner rejects both
 altered responses and separate replays that change only the second or
 third mixed round. It also rejects transfers outside the command session,

@@ -11,7 +11,7 @@ Page references are PDF pages, not the inconsistent printed labels.
 | ACK polling after STOP (p. 8) | Optional address-only probe; bounded write-cycle state and conservative timed fallback | All programming commands use the driver scheduler; `ackpoll`, `writecycle`, `job step` expose both paths |
 | Random and sequential reads (pp. 9-10) | Cooperative and synchronous addressed reads | `read`/`dump`, `readbyte`, `text`, `strings`, `crc`, `verify`, `watch`, full-array `selftest` |
 | Current-address reads (p. 9) | `startCurrentRead`/`requestCurrentRead`, `readCurrentAddress`; explicit transport capability and known pointer required | `current`/`cur` after seeding a known pointer |
-| Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling; verified operations detect suppressed writes | Optional `wp`, `wp 0`, `wp 1`; configured example WP starts high |
+| Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling. Readback detects differing contents but cannot identify WP as the cause. | Optional `wp`, `wp 0`, `wp 1` with a configured GPIO that starts high |
 | Standby (p. 4) | Automatic after STOP/programming; no software sleep instruction | No extra command is needed |
 | Protocol recovery (p. 4) | Up to nine clocks, SDA high with SCL high, then START; application adds STOP to return idle and invalidates the pointer | Explicit `iface_reset`, followed by a conservative programming wait |
 | Address pins and bus rate (pp. 2, 6, 13) | Validated base address and geometry; application configures bus clock | `init [address]`, `bus`, model/settings diagnostics; board clock configuration |
@@ -79,8 +79,9 @@ forward to the driver, and `driver()` returns it. The facade offers `read`,
 `write`, `fill`, `verify`, `writeVerify`, `fillVerify`, `update`,
 `readCurrentAddress`, the byte methods `readByte`, `writeByte` and
 `updateByte`, and single-chunk `readOnce`/`writeOnce`/`verifyOnce`, which reject
-a range needing more than one bank-local transport transaction (`writeOnce`
-also within one page). Its default deadline is
+an empty range or one needing more than one bank-local data transaction.
+`writeOnce` must also fit a single page and can issue separate readiness
+probes after the write. The default deadline is
 `BlockingMemory::DEFAULT_TIMEOUT_MS` (1000 ms); pass a positive deadline below
 2^31 ms suited to the range. Each admitted memory call
 finishes and consumes its own result before returning, releasing borrowed buffers on failure
@@ -149,9 +150,9 @@ Set `Config::supportsCurrentAddressRead` only when `i2cWriteRead` supports
 write. Both example adapters implement this contract. The opt-in defaults off
 for compatibility with existing application adapters.
 
-The driver requires a known pointer, established by a successful addressed
-access, before admitting a current-address operation, including zero-length
-requests. The exact Zetta profile
+The driver requires a known pointer before admitting a current-address
+operation, including a zero-length request. Seed it with a successful
+nonempty addressed read within a bank. The exact Zetta profile
 tracks read wrap at capacity and write wrap within a physical page after the
 programming wait. Generic/custom profiles conservatively invalidate at uncertain
 bank/array boundaries and after writes. Current-read requests cannot cross a

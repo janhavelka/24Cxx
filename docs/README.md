@@ -1,6 +1,6 @@
 # Documentation
 
-Current guides:
+## Current guides
 
 - [Integration and ownership](integration.md): `Config`, transport contract,
   scheduling, results, status codes, health and device presets
@@ -9,7 +9,7 @@ Current guides:
 - [Example CLI](../examples/README.md): build, flash, commands and safety rules
 - [Hardware validation](hardware-validation.md): serial runner, bench tools,
   USB settings, board notes and remaining bench work
-- [Validation results](validation.md): recorded host, build and bench results
+- [Bench results](validation.md#summary) and [software verification](validation.md#software-verification)
 - [EEPROM datasheets, protocol and source inventory](reference/README.md)
 - [Source provenance](provenance.md)
 - [Changelog](../CHANGELOG.md)
@@ -24,6 +24,6 @@ in scratch update validation.
 - [Local I2C library comparison, 2026-10-11](library-comparison.md)
 - [Functional bug audit, 2026-12-25](functional-audit-2026-12-25.md)
 
-The complete checkout includes vendor reference material, host tools (`tools/`)
-and tests. Release packages omit them, together with vendor binaries and the
-archived documentation from the former sensor request.
+The PlatformIO package includes these guides and the reference index.
+Use a repository checkout for the vendor documents and source files,
+archived material, host tools, scripts and tests.

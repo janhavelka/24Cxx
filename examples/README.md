@@ -28,8 +28,7 @@ From the repository root, with the existing managed PlatformIO installation:
 The first command builds Arduino examples; the second builds native ESP-IDF.
 Both configurations use a 4 MB firmware flash layout. The Arduino example
 requires Arduino-ESP32 3.3.11 or newer (the pinned pioarduino platform provides
-it). The native example also supports `idf.py` (ESP-IDF 5.3 or newer) from
-`esp_idf/basic`:
+it). With ESP-IDF 5.3 or newer, run `idf.py` from the repository root.
 
 ```sh
 idf.py -C examples/esp_idf/basic set-target esp32s3 build
@@ -208,8 +207,10 @@ zero restores the preset. The maximum explicit value is 1000 ms. These staged
 settings take effect at the next successful bind/begin and cannot change while
 a scratch backup needs restoration.
 
-`timeout` bounds each physical adapter call. On ESP32 both examples round it
-up to whole RTOS ticks (`common/RtosTimeout.h`), because ESP-IDF counts ticks
+`timeout` sets the driver's per-transaction timeout. The examples use the
+board's `EEPROM24CXX_I2C_TIMEOUT_MS` for `scan`, `discover`, `probe <addr>` and
+bus recovery. Both adapters round I2C timeouts up to whole RTOS ticks
+(`common/RtosTimeout.h`), because ESP-IDF counts ticks
 and would otherwise expire early. Each ESP-IDF wait may then last up to two
 ticks longer than requested: 1 ms ticks in the Arduino build, 10 ms in the
 native IDF example. One call can contain several such waits.
@@ -404,11 +405,12 @@ the scratch region. All writes, including restoration, consume endurance.
 Without counters, the other suites report range rejection only and make no
 claim to have measured bus silence.
 
-`scratch` and `result` also retain the last terminal primary and restoration
-core stages separately, including commit uncertainty, accepted/completed/verified
-bytes, mismatch details and failed offsets. Later reads do not overwrite these
-snapshots. They describe the last stage of each phase, not aggregate progress
-across all pattern rounds; overall phase statuses and metrics remain separate.
+`scratch` shows the last terminal primary and restoration stages separately,
+including commit uncertainty, accepted/completed/verified bytes, mismatch
+details and failed offsets. Later reads preserve these snapshots. `result` and
+`progress` include them while a scratch test is active or a backup is retained.
+After successful restoration, use `scratch` to see both stages. Overall phase
+statuses and metrics are reported separately.
 
 A failed or cancelled programming stage **does not automatically restore or
 retry**. The backup remains in RAM, the primary and restoration failures remain

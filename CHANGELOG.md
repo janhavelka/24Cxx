@@ -9,8 +9,16 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 ### Fixed
 
 - The Python qualification runner now checks each `rw_suite` and `stress_mix`
-  update against its own transfer. It rejects an `unchanged-update` PASS
-  that reports any bytes accepted for writing.
+  update against its own transfer in the active command session. It rejects
+  out-of-order evidence and an `unchanged-update` PASS that reports any bytes
+  accepted for writing.
+
+### Changed
+
+- Updated the integration, CLI and hardware guides to distinguish read-only
+  and mixed soaks, explain backup and restoration checks, and link the
+  recorded ESP32-S3 results. Consolidated older software test reports and
+  retired the completed scratch validation prompt.
 
 ## [1.1.1] - 2026-12-08
 
@@ -149,9 +157,9 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   optional blocking facade. The CMake, ESP-IDF component and PlatformIO builds
   include it; builds that list sources by hand must add it to use
   `BlockingMemory`.
-- CLI startup runs the tracked `begin` presence check instead of an untracked
-  probe, so a missing EEPROM shows as degraded health, and then prints health and
-  help. It still never writes.
+- CLI startup binds the target and calls `recover()` for a tracked presence
+  check, so a missing EEPROM shows as degraded health. Startup prints health
+  and help and never programs the EEPROM.
 - `read`/`dump` (and the new `hexdump` alias) accept any range within the
   configured chip and print hex with ASCII; they were limited to 256 bytes of
   hex.
@@ -233,8 +241,8 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   interrupted restoration was recovered with `restore confirm`, and the driver's
   tracked pointer matched the chip's page-write pointer. Three Arduino soaks at
   400 kHz: an 8-hour run and an 8 h 51 min extension passed back to back; an
-  earlier run stopped after 7 h 8 min when 64 bytes of console output were lost
-  on the USB link, with no EEPROM failure. The native ESP-IDF example also
+  earlier run stopped after 7 h 8 min when a console response was missing
+  64 bytes. No EEPROM failure was observed. The native ESP-IDF example also
   reports a read from an absent address as `I2C_ERROR` (ESP-IDF 5.5.5 returned
   `ESP_ERR_INVALID_STATE`); probes and `begin` keep `I2C_NACK_ADDR`.
 - CLI memory commands: `text` (escaped ASCII), `strings` and `crc` (CRC32)
@@ -275,20 +283,21 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   checks), `stress_mix` (nine-operation mixed cycles), `randbench` (random reads
   checked against a shadow image) and `typed_demo` (every public typed codec).
   Each backs up the region in RAM, checks the whole window before restoring,
-  then restores and verifies it. A failed or cancelled write keeps the backup
-  for an explicit `restore confirm` instead of retrying; `scratch` and `result`
-  keep the last primary and restoration results separately.
+  then restores and verifies it. If programming may have changed the window,
+  failure or cancellation keeps the backup for an explicit `restore confirm`.
+  Use `scratch` to see the primary and restoration results separately.
 - `tools/hil_runner.py`, a serial qualification runner for the example CLI
   (repository-only, like all `tools/`). The default campaign is read-only: it
   saves a full-array copy, compares firmware CRC and selftest results with it,
   and exercises discovery, presence, current-address reads, stress and watch.
   `--soak-hours` adds a timed read-only soak (up to seven days) that compares
   reads and CRCs with the saved copy, samples heap, health and console, and
-  keeps its logs bounded. Programming tests need `--allow-write` and a scratch
-  window: the runner saves the scratch preimage to disk before the first write
-  and rechecks it before each programming step and before a soak, rejects
-  duplicate or contradictory evidence (write-commit, byte counts, stages,
-  restoration) and stops at the first failure without retrying or restoring.
+  keeps its logs bounded. Before the soak the runner checks the saved
+  full-array image against the campaign hash. Programming tests need
+  `--allow-write` and a scratch window. The runner saves the scratch preimage
+  to disk before the first write and rechecks it before each programming
+  step. It checks transfer counts, write effects, stage statuses and
+  restoration, and stops on failure without retrying or restoring.
   Serial framing and session matching stay bounded on long runs, and error
   statuses with digits (`I2C_ERROR`, `I2C_NACK_ADDR`) are recognized.
 - Runner checks and reports: firmware expectations (`--expect-version`,
@@ -304,9 +313,11 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   `bench` (functional checks and timings), `procedures` (scheduler and fault
   procedures), `soak` (mixed write/read) and `timeouts` (transaction-timeout
   sweep) modes. Port, model, address, expected ACK set and expected clock come
-  from arguments. Programming needs `--allow-write` and a scratch window, the
-  first failure stops the run, and a completed run restores the window and
-  compares the whole array. `tools/hil_flash.py` runs esptool `write_flash` on
+  from arguments. Programming needs `--allow-write` and a scratch window.
+  Runs that reach the final checks after programming restore any changes
+  in the window and compare the whole array. The timeout sweep records failed
+  selftests and stress runs, continues sampling and reports failure overall.
+  `tools/hil_flash.py` runs esptool `write_flash` on
   an explicit port, with `--after watchdog_reset` as an option.
 - Host tests and CI: new transport (including pure reads and bus recovery),
   helper, diagnostics, detection and console suites. CTest also runs the Python

@@ -45,9 +45,9 @@ struct SettingsSnapshot {
   uint32_t currentAddress = 0; ///< Next read address; meaningful only while known.
   bool writeCyclePending = false; ///< A physical write-cycle barrier blocks new work.
 
-  /// Earliest wrapping millisecond time at which the barrier may be released;
-  /// meaningful only while writeCyclePending. An active ACK-polling write still
-  /// needs its readiness ACK after this time.
+  /// Wrapping millisecond deadline for the timed write wait, meaningful only
+  /// while writeCyclePending. An active ACK-polling write can finish earlier
+  /// on ACK and still requires an ACK if this deadline has passed.
   uint32_t writeReadyAtMs = 0;
   bool transferActive = false; ///< A transfer is ACTIVE or WAITING_WRITE_CYCLE.
   bool resultPending = false; ///< A terminal result awaits takeResult().
@@ -57,8 +57,8 @@ struct SettingsSnapshot {
 ///
 /// Non-owning, allocation-free driver. One owner/task must serialize every
 /// method and all access to the same physical memory. The application owns bus
-/// initialization, clock, pins, locking, WP and recovery. No auto-detection, IDs,
-/// reset or configuration registers exist in this device family.
+/// initialization, clock, pins, locking, WP and recovery. The driver accesses
+/// the main array only. It never auto-detects the part or invokes vendor extras.
 ///
 /// Bind, admission, cancellation, result consumption and teardown are bus
 /// silent. poll() performs at most a bounded number of transport callbacks.
@@ -204,7 +204,8 @@ public:
     return _bound && address < _geometry.capacityBytes ? _geometry.pageSizeBytes - address % _geometry.pageSizeBytes : 0;
   }
   /// @brief Report whether the chip's internal read pointer is tracked.
-  /// @return True when current-address reads may be admitted.
+  /// @return True when currentAddress() is known. Current-address reads also
+  ///         require Config::supportsCurrentAddressRead and an idle driver.
   bool currentAddressKnown() const { return _currentAddressKnown; }
   /// @brief Return the tracked internal read pointer.
   /// @return Next read address; meaningful only while currentAddressKnown().
@@ -491,7 +492,8 @@ public:
   /// @brief Advance the admitted transfer by a bounded number of transactions.
   ///
   /// At most maxTransactions physical callbacks; no waiting/delays/retries.
-  /// No clock hook: tWR wait includes callback timeout plus 1ms rounding margin.
+  /// The timed tWR wait includes a 1 ms rounding margin. Without a clock hook
+  /// it also includes the timeout of each callback through the write in this poll.
   /// Optional address-only ACK polling may end that conservative wait sooner;
   /// it requires a final readiness ACK and fails on NACK at/after the deadline.
   /// A busy NACK ends the call. Without ACK polling, a pending write cycle
