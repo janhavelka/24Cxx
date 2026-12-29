@@ -380,7 +380,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(serial.commands, ["read 0 1"])
 
     def test_capture_size_is_bounded(self):
-        serial, session = self.session({"version": "x" * 100})
+        _, session = self.session({"version": "x" * 100})
         session.max_bytes = 30
         with self.assertRaises(hil.CaptureError):
             session.command("version")
@@ -551,8 +551,6 @@ class PlanAndDurabilityTests(unittest.TestCase):
             commands = []
             def command(self, command, **_kwargs):
                 self.commands.append(command)
-                if command == "stop":
-                    return ""
                 length = int(command.split()[2])
                 return frame("read", transfer(length) + dump(bytes(length)))
         fixture = Fixture()
@@ -680,7 +678,6 @@ class PlanAndDurabilityTests(unittest.TestCase):
             self.assertEqual(result, 0)
             reports = list(Path(temporary).glob("*/report.json"))
             self.assertEqual(len(reports), 1)
-            import json
             report = json.loads(reports[0].read_text())
             self.assertEqual(report["outcome"], "NOT_RUN")
             self.assertFalse(report["serial_executed"])

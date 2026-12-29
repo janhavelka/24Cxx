@@ -19,6 +19,9 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   and mixed soaks, explain backup and restoration checks, and link the
   recorded ESP32-S3 results. Consolidated older software test reports and
   retired the completed scratch validation prompt.
+- Simplified write-cycle timing and transfer bookkeeping, removed redundant
+  CLI state and cleaned up unused test and host-tool code. The public driver
+  API and CLI commands are unchanged.
 
 ## [1.1.1] - 2026-12-08
 

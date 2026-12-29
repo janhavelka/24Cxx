@@ -127,8 +127,6 @@ Status EEPROM24Cxx::bind(const Config& c) {
   _bound = true;
   _health = {};
   _health.state = DriverState::READY;
-  _result = {};
-  _pendingLength = 0;
   invalidateCurrentAddress();
   return Status::Ok();
 }
@@ -142,9 +140,8 @@ void EEPROM24Cxx::end() {
   _config = {};
   _geometry = {};
   _health = {};
-  _pendingLength = 0;
   invalidateCurrentAddress();
-  // _writePending/_writeReadyAt intentionally survive end/rebind attempts.
+  // The write-cycle barrier survives end() and failed rebind attempts.
 }
 void EEPROM24Cxx::settleWrite() {
   _writePending = false;
@@ -382,9 +379,6 @@ Status EEPROM24Cxx::admit(TransferKind kind, uint32_t address, size_t length, ui
   _updateCompared = false;
   _started = false;
   _timeoutMs = timeoutMs;
-  _pendingLength = 0;
-  _readBuffer = nullptr;
-  _sourceBuffer = nullptr;
   if (length == 0) {
     _result.match = _verifyPhase || verifiedWrite(kind);
     finish(Status::Ok(), TransferState::SUCCEEDED);
@@ -492,7 +486,6 @@ Status EEPROM24Cxx::takeResult(TransferResult& r) {
   if (!terminal()) return Status::Error(Err::NO_RESULT, "No terminal result");
   r = _result;
   _result = {};
-  _pendingLength = 0;
   return Status::Ok();
 }
 Status EEPROM24Cxx::takeTransferResult(uint32_t id, TransferResult& result) {
@@ -511,7 +504,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
   if (!active()) return Status::Error(Err::NO_RESULT, "No active transfer");
   if (!_started) { _started = true; _startedAt = nowMs; }
   size_t calls = 0;
-  uint32_t callbackAllowance = 0; // Sum of bounded callback durations this poll without a clock hook.
   while (active()) {
     tick(nowMs);
     if (_timeoutMs && (nowMs - _startedAt) >= _timeoutMs) {
@@ -522,7 +514,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       if (!_config.i2cProbe || calls == maxTransactions) break;
       const TransportResult r = _config.i2cProbe(_writeAddress, _config.i2cTimeoutMs, _config.i2cUser);
       ++calls;
-      if (!_config.nowMs) callbackAllowance += _config.i2cTimeoutMs;
       nowMs = afterCallback(nowMs);
       const Status s = transportStatus(r, 0, 0);
       if (r.code == TransportCode::NACK_ADDRESS && r.completedTxBytes == 0 &&
@@ -534,8 +525,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       }
       track(s, nowMs);
       if (!s.ok()) {
-        _result.failedChunkOffset = _result.bytesCompleted;
-        _result.failedChunkLength = _pendingLength;
         finish(s, TransferState::FAILED);
         break;
       }
@@ -561,11 +550,10 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
     const uint32_t address = _result.address + static_cast<uint32_t>(offset);
     const bool isWrite = writing(_result.kind) && !_verifyPhase;
     size_t n = chunkLength(address, _result.bytesRequested - offset, isWrite);
-    if (isWrite && updating(_result.kind)) n = std::min(n, chunkLength(address, n, false));
+    if (isWrite && updating(_result.kind)) n = chunkLength(address, n, false);
     if (isWrite && updating(_result.kind) && !_updateCompared) {
       const Status s = readTransaction(address, n, false, nowMs);
       ++calls;
-      if (!_config.nowMs) callbackAllowance += _config.i2cTimeoutMs;
       _result.comparisonAttempted = true;
       _result.compareStatus = s;
       if (!s.ok()) {
@@ -589,7 +577,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       invalidateCurrentAddress();
       const TransportResult r = _config.i2cWrite(busAddress, _tx, prefix + n, _config.i2cTimeoutMs, _config.i2cUser);
       ++calls;
-      if (!_config.nowMs) callbackAllowance += _config.i2cTimeoutMs;
       nowMs = afterCallback(nowMs);
       const Status s = transportStatus(r, prefix + n, 0);
       track(s, nowMs);
@@ -605,7 +592,8 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
         _pendingLength = commit == WriteCommit::ACCEPTED ? n : 0;
         _writeAddress = busAddress;
         const uint32_t t = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
-        // nowMs may precede the callback's STOP; timeout is its bounded duration.
+        // Without a clock hook, nowMs precedes every callback in this poll, including the write.
+        const uint32_t callbackAllowance = _config.nowMs ? 0U : static_cast<uint32_t>(calls) * _config.i2cTimeoutMs;
         _writeReadyAt = nowMs + t + cmd::TIMER_QUANTIZATION_MARGIN_MS + callbackAllowance;
         _result.state = TransferState::WAITING_WRITE_CYCLE;
         if (s.ok() && _config.variant == DeviceVariant::ZETTA_ZD24C02B) {
@@ -630,7 +618,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       }
       const Status s = readTransaction(address, n, current, nowMs);
       ++calls;
-      if (!_config.nowMs) callbackAllowance += _config.i2cTimeoutMs;
       if (_verifyPhase) {
         _result.verificationAttempted = true;
         _result.verifyStatus = s;

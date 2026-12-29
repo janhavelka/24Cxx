@@ -4,10 +4,11 @@
 Each mode drives the Arduino/native-IDF example CLI over one serial port, using
 hil_runner's marker framing and evidence checks. Programming requires
 --allow-write and a scratch window; without it no programming command is sent.
-The first failed check stops the run. Nothing is retried, and nothing is
-restored after a failure: array-before.bin holds the original contents. A run
-that completes restores the scratch window with verified updates. Results are
-serial evidence only, not electrical, retention or endurance evidence.
+The timeout sweep records failed selftests and read stress and continues.
+Other failed checks stop the run without retries or automatic restoration.
+After programming, a completed run restores changed data with verified updates
+and compares the whole array with the saved preimage. These serial checks do
+not measure electrical behavior, retention or endurance.
 """
 from __future__ import annotations
 

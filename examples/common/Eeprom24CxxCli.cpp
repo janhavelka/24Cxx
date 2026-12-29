@@ -96,8 +96,7 @@ void Cli::status(EEPROM24Cxx::Status value) {
 void Cli::setup(const Platform& platform, const EEPROM24Cxx::Config& config) {
   using namespace EEPROM24Cxx;
   const auto previous = _device.settingsSnapshot();
-  if (_configured && (_operation || _scan || _stress || _readView != ReadView::NONE ||
-      _scratchStage != ScratchStage::NONE || _backupValid || _interfaceWait ||
+  if (_configured && (workActive() || _backupValid || _interfaceWait ||
       previous.transferActive || previous.resultPending || previous.writeCyclePending)) {
     status(Status::Error(Err::BUSY, "CLI setup cannot replace active work, settling, or retained scratch backup"));
     return;
@@ -452,9 +451,8 @@ bool Cli::checkScratchBounds() {
   }
   return rejected;
 }
-void Cli::checkScratchAdmission() {
+void Cli::checkScratchAdmission(uint32_t attemptsBefore) {
   using namespace EEPROM24Cxx;
-  const auto before = _scratchAdmissionAttempts;
   const auto active = _device.transferSnapshot();
   const uint32_t stale = active.requestId == 1 ? 2 : 1;
   scratchCheck("zero-budget", _device.pollTransfer(active.requestId, now(), 0).inProgress() &&
@@ -463,7 +461,7 @@ void Cli::checkScratchAdmission() {
   scratchCheck("stale-owner", _device.pollTransfer(stale, now(), 1).is(Err::BUSY) &&
       _device.cancelTransfer(stale).is(Err::BUSY));
   const auto after = _platform.transferStats ? _platform.transferStats(_platform.user).attempts : 0;
-  scratchCheck("admission-no-transfer", before == after && _device.transferSnapshot().requestId == active.requestId);
+  scratchCheck("admission-no-transfer", attemptsBefore == after && _device.transferSnapshot().requestId == active.requestId);
   if (_scratchCheckFailures != _scratchOperationCheckFailures) (void)_device.cancel();
 }
 void Cli::checkScratchRetainedResult() {
@@ -556,15 +554,14 @@ EEPROM24Cxx::Status Cli::startScratch(ScratchMode mode, uint32_t address, uint32
     finishScratchPrimary(Status::Error(Err::VERIFY_MISMATCH, "out-of-range operation was not rejected without I2C"));
     return _scratchPrimary;
   }
-  _scratchAdmissionAttempts = _platform.transferStats ? _platform.transferStats(_platform.user).attempts : 0;
+  const auto attemptsBefore = _platform.transferStats ? _platform.transferStats(_platform.user).attempts : 0;
   const auto result = _device.startRead(address, _backup, length);
   if (!result.ok()) { finishScratchPrimary(result); return result; }
   _scratchStage = ScratchStage::BACKUP;
-  _scratchAction = ScratchAction::READ; _scratchCheckName = "backup";
   ++_scratchOperations[static_cast<unsigned>(ScratchAction::READ)];
   _operation = true; _hasResult = false;
   _scratchOperationCheckFailures = _scratchCheckFailures;
-  if (mode == ScratchMode::XFER) checkScratchAdmission();
+  if (mode == ScratchMode::XFER) checkScratchAdmission(attemptsBefore);
   print("Scratch test queued: mode=%s backup, %lu rounds, independent readback, verified restore; EEPROM endurance is consumed.\n",
         scratchModeName(), static_cast<unsigned long>(_scratchRounds));
   return result;
@@ -691,7 +688,7 @@ void Cli::scheduleScratch() {
   if (_scratchStage == ScratchStage::NONE || _operation) return;
   if (_device.settingsSnapshot().writeCyclePending) return;
   Status result = Status::Error(Err::INVALID_PARAM, "invalid scratch stage");
-  _scratchAdmissionAttempts = _platform.transferStats ? _platform.transferStats(_platform.user).attempts : 0;
+  const auto attemptsBefore = _platform.transferStats ? _platform.transferStats(_platform.user).attempts : 0;
   if (_scratchStage == ScratchStage::RESTORE_WAIT) {
     result = _device.startWrite(_scratchAddress, _backup, _scratchLength, true);
     if (result.ok()) _scratchStage = ScratchStage::RESTORING;
@@ -816,7 +813,7 @@ void Cli::scheduleScratch() {
   if (result.ok()) {
     _operation = true; _hasResult = false;
     _scratchOperationCheckFailures = _scratchCheckFailures;
-    if (_scratchMode == ScratchMode::XFER) checkScratchAdmission();
+    if (_scratchMode == ScratchMode::XFER) checkScratchAdmission(attemptsBefore);
   }
   else { status(result); abortScratch(result); }
 }
@@ -1020,7 +1017,7 @@ void Cli::printConsole() {
 }
 void Cli::printRepeat(bool terminal) {
   print("Repeat: mode=%s state=%s target=%lu completed=%lu ok=%lu fail=%lu bytes=%llu elapsed-ms=%lu min-ms=%lu max-ms=%lu next-address=0x%05lX interval-ms=%lu\n",
-        _repeatWasWatch ? "watch" : "stress", terminal ? "STOPPED" : "RUNNING", static_cast<unsigned long>(_repeatTarget),
+        _watch ? "watch" : "stress", terminal ? "STOPPED" : "RUNNING", static_cast<unsigned long>(_repeatTarget),
         static_cast<unsigned long>(_stressSuccess + _stressFailures), static_cast<unsigned long>(_stressSuccess),
         static_cast<unsigned long>(_stressFailures), static_cast<unsigned long long>(_repeatBytes),
         static_cast<unsigned long>(terminal ? _repeatElapsedMs : now() - _repeatStartedMs),
@@ -1035,7 +1032,6 @@ void Cli::completeRepeat(EEPROM24Cxx::Status result) {
   if (result.ok()) ++_stressSuccess;
   else { ++_stressFailures; if (_sessionStatus.ok()) _sessionStatus = result; }
   _repeatChecking = false;
-  if (_remaining) --_remaining;
   _nextMs = now() + _repeatInterval;
   if (!_watch) {
     _repeatAddress += _repeatLength;
@@ -1043,7 +1039,7 @@ void Cli::completeRepeat(EEPROM24Cxx::Status result) {
     const auto remaining = _device.capacityBytes() - _repeatAddress;
     _repeatLength = remaining < sizeof(_repeatReference) ? remaining : sizeof(_repeatReference);
   }
-  if (!_remaining) {
+  if (_stressSuccess + _stressFailures == _repeatTarget) {
     _repeatElapsedMs = now() - _repeatStartedMs;
     print("%s stopped: ok=%lu fail=%lu\n", _watch ? "Watch" : "Stress", static_cast<unsigned long>(_stressSuccess), static_cast<unsigned long>(_stressFailures));
     printRepeat(true);
@@ -1053,9 +1049,7 @@ void Cli::completeRepeat(EEPROM24Cxx::Status result) {
 void Cli::stop(EEPROM24Cxx::Status reason) {
   if (_sessionActive) _sessionStatus = reason;
   const bool wasStress = _stress;
-  const bool wasWatch = _watch;
   _stress = false;
-  _remaining = 0;
   _scan = false;
   if (_operation) {
     const auto kind = _device.transferSnapshot().kind;
@@ -1077,9 +1071,12 @@ void Cli::stop(EEPROM24Cxx::Status reason) {
   }
   if (_scratchStage != ScratchStage::NONE)
     abortScratch(reason);
-  if (wasStress) print("%s stopped: ok=%lu fail=%lu\n", wasWatch ? "Watch" : "Stress", static_cast<unsigned long>(_stressSuccess),
-                       static_cast<unsigned long>(_stressFailures));
-  if (wasStress) { _repeatElapsedMs = now() - _repeatStartedMs; printRepeat(true); }
+  if (wasStress) {
+    print("%s stopped: ok=%lu fail=%lu\n", _watch ? "Watch" : "Stress", static_cast<unsigned long>(_stressSuccess),
+          static_cast<unsigned long>(_stressFailures));
+    _repeatElapsedMs = now() - _repeatStartedMs;
+    printRepeat(true);
+  }
   _watch = false;
   finishSession();
 }
@@ -1266,16 +1263,16 @@ void Cli::processCommand(const char* text) {
   if (equals(command, "end") && count == 1) {
     stop(); _device.end(); print("Driver released; bus unchanged.\n"); return;
   }
-  if (_operation || _scan || _stress || _readView != ReadView::NONE || _scratchStage != ScratchStage::NONE || _interfaceWait) { status(Status::Error(Err::BUSY, "work active or bus recovery settling")); return; }
+  if (workActive() || _interfaceWait) { status(Status::Error(Err::BUSY, "work active or bus recovery settling")); return; }
   if ((equals(command, "scan") || equals(command, "discover")) && count == 1) {
     if (_device.settingsSnapshot().writeCyclePending) { status(Status::Error(Err::BUSY, "wait for physical write cycle before scanning")); return; }
     if (!_platform.probeAddress) { status(Status::Error(Err::INVALID_CONFIG, "no scan adapter")); return; }
-    _scan = true; _scanFirst = _scanNext = equals(command, "scan") ? 0x08 : 0x50;
+    _scan = true; _scanNext = equals(command, "scan") ? 0x08 : 0x50;
     _scanLast = equals(command, "scan") ? 0x77 : 0x57; _scanFound = 0; _scanErrors = 0;
     _scanTested = 0; _scanEepromAcks = 0; _scanEepromTested = 0; _scanEepromErrors = 0;
     beginSession(command);
     print("Detection: range=0x%02X..0x%02X model=%s base=0x%02X identity=unverified\n",
-          static_cast<unsigned>(_scanFirst), static_cast<unsigned>(_scanLast), modelName(_config.variant),
+          static_cast<unsigned>(_scanNext), static_cast<unsigned>(_scanLast), modelName(_config.variant),
           static_cast<unsigned>(_config.i2cAddress));
     printConfiguredBanks(); return;
   }
@@ -1386,7 +1383,7 @@ void Cli::processCommand(const char* text) {
     const bool typed = equals(command, "typed_demo");
     const bool repeated = equals(command, "stress_mix") || equals(command, "randbench");
     const size_t expected = typed ? 3U : repeated ? 5U : 4U;
-    uint32_t address = 0, n = typed ? 28 : 0, rounds = equals(command, "rw_suite") ? 4 : 1;
+    uint32_t address = 0, n = typed ? 28 : 0, rounds = 0;
     if (count != expected || !equals(args[count - 1], "confirm") || !integer(args[1], 0, UINT32_MAX, address) ||
         (!typed && !integer(args[2], 1, sizeof(_backup), n)) ||
         (repeated && !integer(args[3], 1, equals(command, "randbench") ? 1000U : 100U, rounds))) { invalid(); return; }
@@ -1409,9 +1406,9 @@ void Cli::processCommand(const char* text) {
     if (!_device.isBound()) { status(Status::Error(Err::NOT_INITIALIZED, "bind driver first")); return; }
     if (!memory::fitsRange(_device.capacityBytes(), address, n)) { status(Status::Error(Err::ADDRESS_OUT_OF_RANGE, "watch range exceeds capacity")); return; }
     if (!_platform.nowMs && !_config.nowMs) { status(Status::Error(Err::INVALID_CONFIG, "CLI stress requires a clock callback")); return; }
-    _stress = true; _watch = watch; _remaining = rounds; _stressSuccess = 0; _stressFailures = 0; _nextMs = now();
+    _stress = true; _watch = watch; _stressSuccess = 0; _stressFailures = 0; _nextMs = now();
     _repeatAddress = address; _repeatLength = n; _repeatInterval = interval;
-    _repeatWasWatch = watch; _repeatChecking = false; _repeatTarget = rounds;
+    _repeatChecking = false; _repeatTarget = rounds;
     _repeatStartedMs = now(); _repeatElapsedMs = 0; _repeatReportAt = now() + 5000U;
     _repeatMinMs = _repeatMaxMs = 0; _repeatBytes = 0;
     beginSession(command);

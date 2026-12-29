@@ -11,9 +11,8 @@ void append(eeprom24cxx_cli::ConsoleOutput& queue, const char* format, ...) {
 struct Sink {
   std::string data;
   size_t limit = 0;
-  unsigned calls = 0;
   static size_t write(const uint8_t* bytes, size_t count, void* user) {
-    auto& sink = *static_cast<Sink*>(user); ++sink.calls;
+    auto& sink = *static_cast<Sink*>(user);
     count = std::min(count, sink.limit);
     sink.data.append(reinterpret_cast<const char*>(bytes), count); return count;
   }

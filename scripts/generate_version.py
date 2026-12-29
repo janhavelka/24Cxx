@@ -1,8 +1,11 @@
 ﻿#!/usr/bin/env python3
-"""Synchronize Version.h from library.json and expose build metadata via macros.
+"""Synchronize release metadata from library.json and expose build metadata via macros.
+
+The generated outputs are Version.h and the version fields in idf_component.yml
+and Doxyfile when those files are present.
 
 Default behavior:
-- as a PlatformIO ``pre:`` extra script: sync generated headers if needed
+- as a PlatformIO ``pre:`` extra script: sync release metadata if needed
 - as a PlatformIO ``post:`` extra script: add the build metadata defines (date,
   time, git commit and status) to the project-source environment only. The
   framework and libraries keep identical flags, so PlatformIO reuses their
@@ -14,17 +17,17 @@ Default behavior:
   ESP-IDF projects compile their sources in the framework builder's own
   environment, which takes ``build_src_flags`` but never sees ``projenv``; for
   them the ``pre:`` run adds the metadata to ``build_src_flags`` instead.
-- when run standalone: sync generated headers if needed
+- when run standalone without arguments: sync release metadata if needed
 
 Standalone commands:
   sync
-      Regenerate generated headers only if source metadata changed.
+      Update only files whose release metadata is out of date.
   check
-      Exit with code 1 when generated headers are out of date.
+      Exit with code 1 when release metadata is out of date.
   bump patch|minor|major
-      Update library.json, then regenerate generated headers.
+      Update library.json, then sync release metadata.
   set X.Y.Z
-      Set an explicit semantic version, then regenerate generated headers.
+      Set an explicit semantic version, then sync release metadata.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 ENV = None
 PROJENV = None

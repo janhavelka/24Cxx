@@ -101,7 +101,7 @@ class Cli {
   void finishScratchPrimary(EEPROM24Cxx::Status result);
   const char* scratchModeName() const;
   bool scratchCheck(const char* name, bool passed);
-  void checkScratchAdmission();
+  void checkScratchAdmission(uint32_t attemptsBefore);
   void checkScratchRetainedResult();
   bool checkScratchBounds();
   void stop(EEPROM24Cxx::Status reason = EEPROM24Cxx::Status::Error(EEPROM24Cxx::Err::CANCELLED, "CLI job cancelled"));
@@ -143,7 +143,6 @@ class Cli {
   uint32_t _scratchChecks = 0;
   uint32_t _scratchCheckFailures = 0;
   uint32_t _scratchOperationCheckFailures = 0;
-  uint32_t _scratchAdmissionAttempts = 0;
   uint32_t _scratchOperations[7]{};
   uint32_t _scratchCurrentSkipped = 0;
   uint32_t _scratchRandom = 0x24C02B01U;
@@ -198,7 +197,6 @@ class Cli {
   uint32_t _stringCount = 0;
   char _stringPrefix[64]{};
   bool _scan = false;
-  uint8_t _scanFirst = 0;
   uint8_t _scanNext = 0;
   uint8_t _scanLast = 0;
   unsigned _scanTested = 0;
@@ -212,7 +210,6 @@ class Cli {
   uint32_t _repeatAddress = 0;
   uint32_t _repeatLength = 16;
   uint32_t _repeatInterval = 10;
-  uint32_t _remaining = 0;
   uint32_t _nextMs = 0;
   uint32_t _stressSuccess = 0;
   uint32_t _stressFailures = 0;
@@ -226,6 +223,5 @@ class Cli {
   uint32_t _repeatMinMs = 0;
   uint32_t _repeatMaxMs = 0;
   uint64_t _repeatBytes = 0;
-  bool _repeatWasWatch = false;
 };
 }  // namespace eeprom24cxx_cli

@@ -12,8 +12,8 @@ struct Model {
   uint8_t data[256]{};
   uint8_t pointer = 0;
   uint32_t ms = 0, readyAt = 0;
-  unsigned reads = 0, writes = 0, waits = 0, calls = 0, failAt = 0;
-  uint32_t callbackTime = 0, waitOverrun = 0;
+  unsigned writes = 0, calls = 0, failAt = 0;
+  uint32_t waitOverrun = 0;
   bool wp = false, stalled = false, advanceClockSample = false;
   static uint32_t clock(void* user) {
     auto& model = *static_cast<Model*>(user);
@@ -22,13 +22,12 @@ struct Model {
   }
   static void wait(uint32_t milliseconds, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.waits;
     if (!model.stalled) model.ms += milliseconds + model.waitOverrun;
   }
   static e::TransportResult read(uint8_t, const uint8_t* tx, size_t txLength,
       uint8_t* rx, size_t length, uint32_t, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.reads; ++model.calls; model.ms += model.callbackTime;
+    ++model.calls;
     if (model.ms < model.readyAt) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS);
     if (model.failAt == model.calls) {
       std::memset(rx, 0xDE, length);
@@ -40,7 +39,7 @@ struct Model {
   }
   static e::TransportResult write(uint8_t, const uint8_t* tx, size_t length, uint32_t, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.writes; ++model.calls; model.ms += model.callbackTime;
+    ++model.writes; ++model.calls;
     if (model.ms < model.readyAt) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
     if (model.failAt == model.calls) return e::TransportResult::Error(e::TransportCode::TIMEOUT);
     const uint8_t page = static_cast<uint8_t>(tx[0] & 0xF8U);
