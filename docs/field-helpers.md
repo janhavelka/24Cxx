@@ -2,15 +2,21 @@
 
 The exact default is Zetta ZD24C02B-MAGMT, using its
 [revision 1.1 datasheet](reference/datasheets/zetta-zd24c02b.pdf).
-The following covers the chip's documented memory and interface functions.
-Page references are PDF pages, not the inconsistent printed labels.
+The following covers every documented function of that chip and of the parts with
+a preset. Page references are PDF pages of the ZD24C02B where no other part is
+named, not the inconsistent printed labels.
 
 | Chip function | Library/API support | Shared example CLI |
 | --- | --- | --- |
-| Byte, partial-page and page writes (pp. 7-8) | `startWrite`/`requestWrite`, page/bank/transport splitting; blocking `writeByte`, `writeOnce`, `write` | `write`, `writebyte`, `wverify`, `fill`, `fillverify`, `update`, `uverify`, explicit scratch tests |
+| Byte, partial-page and page writes (pp. 7-8) | `startWrite`/`requestWrite`/`requestVerifiedWrite`, `startFill`/`requestFill`/`requestVerifiedFill`, `startUpdate`/`requestUpdate`, page/bank/transport splitting; blocking `writeByte`, `writeOnce`, `write`, `fill`, `update` | `write`, `writebyte`, `wverify`, `fill`, `fillverify`, `update`, `uverify`, explicit scratch tests |
 | ACK polling after STOP (p. 8) | Optional address-only probe; bounded write-cycle state and conservative timed fallback | All programming commands use the driver scheduler; `ackpoll`, `writecycle`, `job step` expose both paths |
-| Random and sequential reads (pp. 9-10) | Cooperative and synchronous addressed reads | `read`/`dump`, `readbyte`, `text`, `strings`, `crc`, `verify`, `watch`, full-array `selftest` |
+| Random and sequential reads (pp. 9-10) | `startRead`/`requestRead`, `startVerify`/`requestVerify`; synchronous `readByte`, `readOnce`, `read` | `read`/`dump`, `readbyte`, `text`, `strings`, `crc`, `verify`, `watch`, full-array `selftest` |
 | Current-address reads (p. 9) | `startCurrentRead`/`requestCurrentRead`, `readCurrentAddress`; explicit transport capability and known pointer required | `current`/`cur` after seeding a known pointer |
+| Identification Page, read and write (ZD24C32A pp. 7, 9; M24M01-D pp. 17, 20) | `startReadIdentificationPage`/`requestReadIdentificationPage`, `startWriteIdentificationPage`/`requestWriteIdentificationPage`; blocking `readIdentificationPage`, `writeIdentificationPage`, `writeVerifyIdentificationPage` | None yet |
+| Read-only unique ID (ZD24C32A pp. 1, 9) | `startReadUniqueId`/`requestReadUniqueId`; blocking `readUniqueId` | None yet |
+| Lock state of the Identification Page (M24M01-D p. 21) | `startReadIdentificationLock`/`requestReadIdentificationLock`; blocking `readIdentificationLock`. The Zetta sheets give no way to read it: UNSUPPORTED | None yet |
+| Permanent lock of the Identification Page (ZD24C32A p. 9; M24M01-D p. 17) | `startLockIdentificationPagePermanently`/`requestLockIdentificationPagePermanently`; blocking `lockIdentificationPagePermanently` | Never here |
+| Identification Page as an ordering option (ZD24C64A) | No call: the sheet names the option, but gives no command for it | None |
 | Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling. Readback detects differing contents but cannot identify WP as the cause. | Optional `wp`, `wp 0`, `wp 1` with a configured GPIO that starts high |
 | Standby (p. 4) | Automatic after STOP/programming; no software sleep instruction | No extra command is needed |
 | Protocol recovery (p. 4) | Up to nine clocks, SDA high with SCL high, then START; application adds STOP to return idle and invalidates the pointer | Explicit `iface_reset`, followed by a conservative programming wait |
@@ -23,10 +29,11 @@ idle bus, using serial evidence only. WP, standby, electrical timing and
 recovery of a stuck bus remain untested; see
 [validation results](validation.md).
 
-The chip has no identity register, register map, erase opcode or software lock.
-Filling with `0xFF` is ordinary programming and consumes endurance. Other vendors'
-extra security/identification features are outside this chip's protocol and
-never run implicitly. Device presence does not establish its identity or geometry.
+The default chip has no identity register, register map, erase opcode or software lock.
+Filling with `0xFF` is ordinary programming and consumes endurance. The
+[Identification Page](field-helpers.md#identification-page-unique-id-and-permanent-lock) of other
+parts is used only by the calls that name it. Device presence does not establish
+its identity or geometry.
 
 The shared ESP32 examples wait 5 us before and after WP changes, covering the
 datasheet's 1.2 us setup/hold requirement at up to 400 kHz and 0.6 us at 1 MHz.
@@ -44,6 +51,55 @@ maps the sibling libraries' procedures to this EEPROM. The shared CLI exercises
 cooperative ownership and all typed codecs, while the
 [hardware runner](hardware-validation.md#serial-qualification-runner) captures
 command evidence and checks restored bytes independently.
+
+## Identification Page, unique ID and permanent lock
+
+Some parts have one extra page beside the main memory. Choose the preset of the
+exact part to use it. `identificationPageFor()` and `identificationPage()` give
+its data; other presets and CUSTOM answer UNSUPPORTED. These calls are tested
+with a chip model made from the data sheets, not yet on hardware.
+
+| Preset | Page | Unique ID | Lock state |
+| --- | ---: | --- | --- |
+| `ZETTA_ZD24C32A` | 32 | 8 bytes, read-only | Not readable |
+| `ZETTA_ZD24C128A`, `ZETTA_ZD24C256A` | 64 | none | Not readable |
+| `ZETTA_ZD24C512A` | 128 | none | Not readable |
+| `ZETTA_ZD24C1MA` | 256 | none | Not readable |
+| `ST_M24M01_D` (order codes M24M01-D only) | 256 | none | Readable |
+
+Reads and writes work like those of the main memory: the same admission,
+buffers, deadlines, write-cycle wait and evidence. A range past the end of the
+page is refused before the bus. The page and the main memory share the chip's
+address pointer, so a read of the page discards the tracked current address.
+
+The lock makes the page read-only **for ever**. Neither the driver nor the chip
+can undo it. The main memory stays writable. The lock is a separate call with a
+named consent; no write, fill or update can reach it:
+
+```cpp
+using EEPROM24Cxx::PermanentLock;
+memory.lockIdentificationPagePermanently(PermanentLock::LOCK_IDENTIFICATION_PAGE_FOREVER);
+```
+
+The driver sends the command once and never repeats it. Read `lastResult()`:
+
+| Result | Meaning |
+| --- | --- |
+| OK, `writeCommit` VERIFIED, `identificationLock` LOCKED | The chip confirmed the lock (`ST_M24M01_D`) |
+| OK, `writeCommit` ACCEPTED, `identificationLock` UNKNOWN | The chip accepted the command (Zetta). Only a later page write that it refuses shows the lock |
+| VERIFY_MISMATCH, `identificationLock` UNLOCKED | The chip accepted the command, but the page is still open |
+| Error, `writeCommit` NOT_COMMITTED | The command did not take effect |
+| Error, `writeCommit` INDETERMINATE or ACCEPTED | The answer got lost: the page can be locked |
+
+After a command that went out, the driver refuses the call with ALREADY_SENT.
+It allows a second one only when the chip has shown that the page is open: by
+the lock state UNLOCKED, or by a page write that it accepted. `bind()` also
+allows it, because the new binding can be another chip. A restart of the host
+forgets everything. Read the state first then.
+
+A locked page acknowledges its address but no data byte. A page write then fails
+with the NACK of the transport and `bytesAccepted` stays 0. An open page with WP
+high answers in the same way on some parts, so keep WP low for these calls.
 
 ## Synchronous access and typed storage
 

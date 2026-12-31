@@ -397,9 +397,9 @@ checks, archive integrity, Doxygen, and a build of the extracted PlatformIO
 package. Firmware builds covered Arduino and native ESP-IDF 5.3.2, 5.5.1 and
 6.0.1 on both ESP32-S2 and ESP32-S3. This run applies to that commit only.
 
-The nine C++ suites exercise the driver, CLI, transport, helpers, diagnostics,
-detection, console, data-sheet values and shared driver rules. CTest also runs Python test discovery and the CLI
-transcript test. It supplies the host CLI executable so the bench tests run
+The ten C++ suites exercise the driver, CLI, transport, helpers, diagnostics,
+detection, console, data-sheet values, Identification Page and shared driver
+rules. CTest also runs Python test discovery and the CLI transcript test. It supplies the host CLI executable so the bench tests run
 against the EEPROM model. See [build and test](../README.md#build-and-test)
 to reproduce the local checks.
 

@@ -173,6 +173,47 @@ class BlockingMemory {
   /// @return Same as update().
   Status updateByte(uint32_t address, uint8_t value, bool verify = true,
                     uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
+  /// @brief Read the Identification Page (see EEPROM24Cxx::startReadIdentificationPage()).
+  /// @param offset First byte in the page.
+  /// @param data Destination buffer; on failure it may hold an earlier prefix.
+  /// @param length Bytes to read; the range must stay in the page.
+  /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
+  /// @return Terminal status, or a preflight/admission failure such as UNSUPPORTED.
+  Status readIdentificationPage(uint32_t offset, uint8_t* data, size_t length, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
+  /// @brief Write the Identification Page and wait out every write cycle; no readback.
+  /// @param offset First byte in the page.
+  /// @param data Source bytes.
+  /// @param length Bytes to write; the range must stay in the page.
+  /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
+  /// @return Terminal status, or a preflight/admission failure such as UNSUPPORTED.
+  Status writeIdentificationPage(uint32_t offset, const uint8_t* data, size_t length, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
+  /// @brief Write the Identification Page, then read back the whole range.
+  /// @param offset First byte in the page.
+  /// @param data Source bytes.
+  /// @param length Bytes to write; the range must stay in the page.
+  /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
+  /// @return Ok only when readback matched; otherwise as writeIdentificationPage().
+  Status writeVerifyIdentificationPage(uint32_t offset, const uint8_t* data, size_t length,
+                                       uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
+  /// @brief Read the unique ID that the factory wrote (see EEPROM24Cxx::startReadUniqueId()).
+  /// @param id Receives the 8 bytes; unchanged on failure.
+  /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
+  /// @return Terminal status, or a preflight/admission failure such as UNSUPPORTED.
+  Status readUniqueId(uint8_t (&id)[cmd::UNIQUE_ID_BYTES], uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
+  /// @brief Read the lock state of the Identification Page (see EEPROM24Cxx::startReadIdentificationLock()).
+  /// @param state Receives the state; unchanged on failure.
+  /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
+  /// @return Terminal status, or a preflight/admission failure such as UNSUPPORTED.
+  Status readIdentificationLock(IdentificationLock& state, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
+  /// @brief PERMANENT lock of the Identification Page. Nothing can undo it.
+  ///
+  /// Sends the command once. After any failure except a proven NOT_COMMITTED the
+  /// page may be locked; see EEPROM24Cxx::startLockIdentificationPagePermanently().
+  /// lastResult() says whether the chip confirmed the lock.
+  /// @param consent Must be PermanentLock::LOCK_IDENTIFICATION_PAGE_FOREVER.
+  /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
+  /// @return Terminal status, or a preflight/admission failure such as ALREADY_SENT.
+  Status lockIdentificationPagePermanently(PermanentLock consent, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
   /// @brief Wait for a residual write-cycle barrier to elapse.
   ///
   /// Explicitly wait out an idle residual write barrier after an earlier fault.

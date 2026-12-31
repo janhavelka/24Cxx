@@ -8,6 +8,14 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ### Added
 
+- Presets for Zetta ZD24C32A, ZD24C128A, ZD24C256A, ZD24C512A, ZD24C1MA and
+  ST M24M01-D with their Identification Page: calls to read and write it, to
+  read the unique ID (ZD24C32A) and the lock state (M24M01-D). Other presets
+  answer UNSUPPORTED and work as before.
+- `startLockIdentificationPagePermanently()`, its `request*` form and
+  `BlockingMemory::lockIdentificationPagePermanently()` lock that page for ever.
+  They need a named consent, send the command once and answer ALREADY_SENT until
+  the chip shows that the page is open. No other call can lock the page.
 - `Config::clockStepMs` for clocks with steps longer than 1 ms, such as a 10 ms
   scheduler tick. The write-cycle wait is rounded up to whole steps, plus one.
 - `invalidateDeviceState()` tells the driver that the chip may have restarted.

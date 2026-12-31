@@ -11,8 +11,9 @@ namespace EEPROM24Cxx {
 /// @brief Selected memory layout preset.
 ///
 /// A preset is chosen by the application; the driver never detects silicon.
-/// All presets use a 5 ms maximum write cycle. Bank bits are memory-address
-/// bits above the one- or two-byte pointer, carried in the I2C address.
+/// Presets use a 5 ms maximum write cycle where nothing else is named. Bank
+/// bits are memory-address bits above the one- or two-byte pointer, carried in
+/// the I2C address. Only the presets that say so have an Identification Page.
 enum class DeviceVariant : uint8_t {
   ZETTA_ZD24C02B = 0, ///< Default exact preset: 256 B, 8-byte pages; tracks pointer wrap.
   C01, ///< 128 B, 8-byte pages, one pointer byte.
@@ -27,7 +28,13 @@ enum class DeviceVariant : uint8_t {
   C512, ///< 64 KiB, 128-byte pages, two pointer bytes.
   MICROCHIP_24LC1025, ///< A16 in SLA bit 2; physical A2 must be tied high.
   ST_M24M01, ///< M24M01-R/-DF DocID12943 layout; not configurable M24M01E-F.
-  CUSTOM ///< Use Config::customGeometry, validated by bind().
+  CUSTOM, ///< Use Config::customGeometry, validated by bind().
+  ZETTA_ZD24C32A, ///< 4 KiB, 32-byte pages, 3 ms; Identification Page of 32 B and a unique ID.
+  ZETTA_ZD24C128A, ///< 16 KiB, 64-byte pages; Identification Page of 64 B.
+  ZETTA_ZD24C256A, ///< 32 KiB, 64-byte pages; Identification Page of 64 B.
+  ZETTA_ZD24C512A, ///< 64 KiB, 128-byte pages; Identification Page of 128 B.
+  ZETTA_ZD24C1MA, ///< 128 KiB, 256-byte pages, A16 in SLA bit 0; Identification Page of 256 B.
+  ST_M24M01_D ///< M24M01-D order codes: ST_M24M01 with an Identification Page of 256 B and a lock status.
 };
 /// @brief Memory addressing layout.
 ///
@@ -47,6 +54,19 @@ struct Geometry {
 /// @param variant Preset to look up.
 /// @return The preset; CUSTOM and invalid enum values return an invalid zero geometry.
 Geometry geometryFor(DeviceVariant variant);
+/// @brief Identification Page of a part: an extra page beside the main memory.
+///
+/// It is as large as a write page of the main memory. The application can write
+/// it like memory until it locks the page, which can never be undone.
+struct IdentificationPage {
+  uint16_t pageBytes = 0; ///< Page size; 0 = the part has no such page.
+  uint8_t uniqueIdBytes = 0; ///< Read-only factory ID; 0 = the part has none.
+  bool lockStatusReadable = false; ///< The data sheet gives a way to read the lock state.
+};
+/// @brief Return the Identification Page of a variant.
+/// @param variant Preset to look up.
+/// @return Page data; all zero for a part without this page and for CUSTOM.
+IdentificationPage identificationPageFor(DeviceVariant variant);
 /// @brief Return a display name for a variant.
 /// @param variant Preset to name.
 /// @return Static name; "custom" for CUSTOM and "invalid" for out-of-range values.
@@ -189,7 +209,36 @@ enum class TransferKind : uint8_t {
   VERIFIED_FILL, ///< FILL followed by a full readback.
   CURRENT_READ, ///< Pure read from the tracked current address.
   UPDATE, ///< Compare each chunk, then write only chunks that differ.
-  VERIFIED_UPDATE ///< UPDATE followed by a full readback, including skipped chunks.
+  VERIFIED_UPDATE, ///< UPDATE followed by a full readback, including skipped chunks.
+  IDENTIFICATION_READ, ///< Read of the Identification Page.
+  IDENTIFICATION_WRITE, ///< Write of the Identification Page.
+  VERIFIED_IDENTIFICATION_WRITE, ///< IDENTIFICATION_WRITE followed by a full readback.
+  UNIQUE_ID_READ, ///< Read of the factory ID.
+  IDENTIFICATION_LOCK_READ, ///< Read of the lock state of the Identification Page.
+  IDENTIFICATION_LOCK ///< Permanent lock of the Identification Page.
+};
+/// @brief Lock state of the Identification Page, as far as the chip has shown it.
+enum class IdentificationLock : uint8_t {
+  UNKNOWN = 0, ///< Not read, or the part has no documented way to read it.
+  UNLOCKED, ///< The chip accepted a data byte for the page.
+  LOCKED ///< The chip refused a data byte for the page and still answered reads.
+};
+/// @brief Return the enumerator name of a lock state.
+/// @param lock Lock state.
+/// @return Static enumerator name; "UNKNOWN" also for an out-of-range value.
+constexpr const char* identificationLockName(IdentificationLock lock) {
+  switch (lock) {
+    case IdentificationLock::UNLOCKED: return "UNLOCKED";
+    case IdentificationLock::LOCKED: return "LOCKED";
+    default: return "UNKNOWN";
+  }
+}
+/// @brief Named consent to the permanent lock of the Identification Page.
+///
+/// No number, bool or default value converts to the consent.
+enum class PermanentLock : uint32_t {
+  NOT_CONFIRMED = 0, ///< Refused with INVALID_PARAM.
+  LOCK_IDENTIFICATION_PAGE_FOREVER = 0x4C4F434BUL ///< The page becomes read-only and can never be written again.
 };
 /// @brief Lifecycle state of the retained transfer.
 enum class TransferState : uint8_t {
@@ -216,6 +265,12 @@ constexpr const char* transferKindName(TransferKind kind) {
     case TransferKind::CURRENT_READ: return "CURRENT_READ";
     case TransferKind::UPDATE: return "UPDATE";
     case TransferKind::VERIFIED_UPDATE: return "VERIFIED_UPDATE";
+    case TransferKind::IDENTIFICATION_READ: return "IDENTIFICATION_READ";
+    case TransferKind::IDENTIFICATION_WRITE: return "IDENTIFICATION_WRITE";
+    case TransferKind::VERIFIED_IDENTIFICATION_WRITE: return "VERIFIED_IDENTIFICATION_WRITE";
+    case TransferKind::UNIQUE_ID_READ: return "UNIQUE_ID_READ";
+    case TransferKind::IDENTIFICATION_LOCK_READ: return "IDENTIFICATION_LOCK_READ";
+    case TransferKind::IDENTIFICATION_LOCK: return "IDENTIFICATION_LOCK";
     default: return "UNKNOWN";
   }
 }
@@ -308,5 +363,9 @@ struct TransferResult {
   size_t mismatchOffset = 0; ///< Request-relative offset of the first mismatch, if any.
   uint8_t expected = 0; ///< Expected byte at mismatchOffset.
   uint8_t actual = 0; ///< Byte read back at mismatchOffset.
+
+  /// Lock state read by this transfer. For the permanent lock it is LOCKED only
+  /// if the chip confirmed it.
+  IdentificationLock identificationLock = IdentificationLock::UNKNOWN;
 };
 } // namespace EEPROM24Cxx

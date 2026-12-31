@@ -60,7 +60,8 @@ struct SettingsSnapshot {
 /// Non-owning, allocation-free driver. One owner/task must serialize every
 /// method and all access to the same physical memory. The application owns bus
 /// initialization, clock, pins, locking, WP and recovery. The driver accesses
-/// the main array only. It never auto-detects the part or invokes vendor extras.
+/// the main array, and the Identification Page only through the calls that name
+/// it. It never auto-detects the part.
 ///
 /// Bind, admission, cancellation, result consumption and teardown are bus
 /// silent. poll() performs at most a bounded number of transport callbacks.
@@ -86,9 +87,12 @@ struct SettingsSnapshot {
 /// | startWrite, requestWrite, requestVerifiedWrite | Main memory | Stays without power | Write the old bytes again |
 /// | startFill, requestFill, requestVerifiedFill | Main memory | Stays without power | Write the old bytes again |
 /// | startUpdate, requestUpdate | Main memory, only chunks that differ | Stays without power | Write the old bytes again |
+/// | startWriteIdentificationPage, requestWriteIdentificationPage | Identification Page | Stays without power | Write the old bytes again, only before the lock |
+/// | startLockIdentificationPagePermanently, requestLockIdentificationPagePermanently | Lock of the Identification Page | PERMANENT | Never |
 ///
-/// In BlockingMemory the methods whose names begin with write, fill or update do
-/// the same.
+/// In BlockingMemory the methods whose names begin with write, fill or update,
+/// and lockIdentificationPagePermanently, do the same. A read of the lock state
+/// offers one byte to the page, but breaks off before the chip stores it.
 ///
 /// Limits: the WP pin can stop every write in the table without an error. The
 /// address, page and length are checked against the selected Geometry only.
@@ -226,6 +230,11 @@ public:
   /// The minimum of bank size, Config::maxRxBytes and cmd::MAX_READ_CHUNK.
   /// @return Bytes; zero when unbound.
   size_t maxReadDataBytes() const { return _bound ? chunkLength(0, cmd::MAX_READ_CHUNK, false) : 0; }
+  /// @brief Return the Identification Page of the selected part.
+  /// @return Page data; all zero when unbound or when the part has no such page.
+  IdentificationPage identificationPage() const {
+    return _bound ? identificationPageFor(_config.variant) : IdentificationPage{};
+  }
   /// @brief Return the active write page size.
   /// @return Bytes; zero when unbound.
   uint16_t pageSizeBytes() const { return _bound ? _geometry.pageSizeBytes : 0; }
@@ -542,6 +551,117 @@ public:
   ///         1..0x7FFFFFFF; otherwise as the start* equivalent.
   Status requestUpdate(uint32_t requestId, uint32_t address, const uint8_t* data,
                        size_t length, bool verify = false, uint32_t timeoutMs = 0);
+  /// @brief Admit a read of the Identification Page.
+  ///
+  /// This page exists beside the main memory on the parts for which
+  /// identificationPage() gives a size. It uses the device type 1011b, so the
+  /// callbacks see the I2C addresses 0x58 to 0x5F with the same straps.
+  /// Admission, buffers and deadlines follow startRead(). TransferResult::address
+  /// is the offset in the page. The chip has one pointer for page and memory,
+  /// so the tracked current address is lost.
+  /// @param offset First byte in the page.
+  /// @param data Destination buffer, borrowed until the transfer is terminal.
+  /// @param length Bytes to read; the range must stay in the page.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return Ok when admitted; UNSUPPORTED for a part without this page;
+  ///         otherwise as startRead().
+  Status startReadIdentificationPage(uint32_t offset, uint8_t* data, size_t length, uint32_t timeoutMs = 0);
+  /// @brief Admit a write of the Identification Page, optionally with full readback.
+  ///
+  /// Works as startWrite() with the same splitting, waits and evidence. A range
+  /// past the end of the page is refused, the driver never lets it wrap. A locked
+  /// page acknowledges its address but no data byte: the transfer then fails with
+  /// the NACK that the transport reports and no byte counts as accepted.
+  /// This call cannot lock the page.
+  /// @param offset First byte in the page.
+  /// @param data Source bytes, borrowed and unchanged until terminal.
+  /// @param length Bytes to write; the range must stay in the page.
+  /// @param verify True to read back the whole range after programming.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return Ok when admitted; UNSUPPORTED for a part without this page;
+  ///         otherwise as startWrite().
+  Status startWriteIdentificationPage(uint32_t offset, const uint8_t* data, size_t length,
+                                      bool verify = false, uint32_t timeoutMs = 0);
+  /// @brief Admit a read of the read-only unique ID that the factory wrote.
+  ///
+  /// One transaction of 32 bytes, as the data sheet asks. The first 8 are the ID.
+  /// @param data Destination buffer, borrowed until the transfer is terminal.
+  /// @param length Must be 8 (cmd::UNIQUE_ID_BYTES).
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return Ok when admitted; UNSUPPORTED for a part without this ID;
+  ///         INVALID_CONFIG when Config::maxRxBytes is below 32; INVALID_PARAM
+  ///         for another length; otherwise as startRead().
+  Status startReadUniqueId(uint8_t* data, size_t length, uint32_t timeoutMs = 0);
+  /// @brief Admit a read of the lock state of the Identification Page.
+  ///
+  /// The answer comes in TransferResult::identificationLock. The driver reads one
+  /// byte of the page, offers the same byte as a page write and breaks it off
+  /// with a repeated START. The chip acknowledges it only while the page is open.
+  /// After a refusal one more read shows that the chip still answers.
+  /// Keep the write protect pin low: when it is high, an open page refuses the
+  /// byte too and looks LOCKED. The transport must report the refusal as
+  /// NACK_DATA or NACK_UNSPECIFIED. After any other failure the transfer FAILED,
+  /// the state is UNKNOWN and the driver waits a write cycle.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return Ok when admitted; UNSUPPORTED if the data sheet of the part gives no
+  ///         way to read the state; otherwise as startRead().
+  Status startReadIdentificationLock(uint32_t timeoutMs = 0);
+  /// @brief Admit the PERMANENT lock of the Identification Page.
+  ///
+  /// The page becomes read-only for ever. Nothing can undo it. Write and verify
+  /// the page first. The main memory stays writable.
+  ///
+  /// The driver sends the lock command once. If the part can show the lock state,
+  /// the driver reads it afterwards: the transfer succeeds with VERIFIED evidence
+  /// and LOCKED, or fails with VERIFY_MISMATCH and UNLOCKED. On other parts it
+  /// ends with ACCEPTED evidence and state UNKNOWN; there a later write to the
+  /// page that the chip refuses is the only sign.
+  ///
+  /// If the answer got lost, the transfer fails with INDETERMINATE evidence and
+  /// the page may be locked. The driver then refuses this call with ALREADY_SENT
+  /// until the chip has shown that the page is open, or bind() was called.
+  /// @param consent Must be PermanentLock::LOCK_IDENTIFICATION_PAGE_FOREVER.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return Ok when admitted; INVALID_PARAM without the consent; ALREADY_SENT;
+  ///         UNSUPPORTED for a part without this page; otherwise as startWrite().
+  Status startLockIdentificationPagePermanently(PermanentLock consent, uint32_t timeoutMs = 0);
+  /// @brief startReadIdentificationPage() with an owner request ID.
+  /// @param requestId Owner correlation ID, 1..0x7FFFFFFF.
+  /// @param offset First byte in the page.
+  /// @param data Destination buffer, borrowed until the transfer is terminal.
+  /// @param length Bytes to read; the range must stay in the page.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return INVALID_PARAM for an ID outside 1..0x7FFFFFFF; otherwise as the start* equivalent.
+  Status requestReadIdentificationPage(uint32_t requestId, uint32_t offset, uint8_t* data,
+                                       size_t length, uint32_t timeoutMs = 0);
+  /// @brief startWriteIdentificationPage() with an owner request ID.
+  /// @param requestId Owner correlation ID, 1..0x7FFFFFFF.
+  /// @param offset First byte in the page.
+  /// @param data Source bytes, borrowed and unchanged until terminal.
+  /// @param length Bytes to write; the range must stay in the page.
+  /// @param verify True to read back the whole range after programming.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return INVALID_PARAM for an ID outside 1..0x7FFFFFFF; otherwise as the start* equivalent.
+  Status requestWriteIdentificationPage(uint32_t requestId, uint32_t offset, const uint8_t* data,
+                                        size_t length, bool verify = false, uint32_t timeoutMs = 0);
+  /// @brief startReadUniqueId() with an owner request ID.
+  /// @param requestId Owner correlation ID, 1..0x7FFFFFFF.
+  /// @param data Destination buffer, borrowed until the transfer is terminal.
+  /// @param length Must be 8 (cmd::UNIQUE_ID_BYTES).
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return INVALID_PARAM for an ID outside 1..0x7FFFFFFF; otherwise as the start* equivalent.
+  Status requestReadUniqueId(uint32_t requestId, uint8_t* data, size_t length, uint32_t timeoutMs = 0);
+  /// @brief startReadIdentificationLock() with an owner request ID.
+  /// @param requestId Owner correlation ID, 1..0x7FFFFFFF.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return INVALID_PARAM for an ID outside 1..0x7FFFFFFF; otherwise as the start* equivalent.
+  Status requestReadIdentificationLock(uint32_t requestId, uint32_t timeoutMs = 0);
+  /// @brief startLockIdentificationPagePermanently() with an owner request ID. PERMANENT.
+  /// @param requestId Owner correlation ID, 1..0x7FFFFFFF.
+  /// @param consent Must be PermanentLock::LOCK_IDENTIFICATION_PAGE_FOREVER.
+  /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
+  /// @return INVALID_PARAM for an ID outside 1..0x7FFFFFFF; otherwise as the start* equivalent.
+  Status requestLockIdentificationPagePermanently(uint32_t requestId, PermanentLock consent, uint32_t timeoutMs = 0);
   /// @brief Advance the admitted transfer by a bounded number of transactions.
   ///
   /// At most maxTransactions physical callbacks; no waiting/delays/retries.
@@ -672,6 +792,9 @@ private:
   bool _writeTimed = false;
   bool _writeElapsed = false;
   bool _ackPolling = false;
+  bool _lockSent = false;
+  uint8_t _lockStep = 0;
+  uint8_t _lockByte = 0;
   uint32_t _writeStartedAt = 0;
   uint32_t _writeWaitMs = 0;
   uint8_t _writeAddress = 0;
@@ -691,6 +814,14 @@ private:
   Status request(uint32_t requestId, TransferKind kind, uint32_t address,
                  uint8_t* data, const uint8_t* source, uint8_t fillValue,
                  size_t length, uint32_t timeoutMs);
+  Status requestIdentification(uint32_t requestId, TransferKind kind, uint32_t offset,
+                               uint8_t* data, const uint8_t* source, uint8_t value,
+                               size_t length, uint32_t timeoutMs);
+  Status uniqueId(uint32_t requestId, uint8_t* data, size_t length, uint32_t timeoutMs);
+  Status lockState(uint32_t requestId, uint32_t timeoutMs);
+  Status lockForEver(uint32_t requestId, PermanentLock consent, uint32_t timeoutMs);
+  void awaitWriteCycle(uint8_t busAddress, uint32_t nowMs);
+  void checkLock(uint32_t& nowMs);
   uint32_t allocateRequestId();
   Status validateRead(uint32_t address, uint8_t* data, size_t length);
   Status validateCurrentRead(uint8_t* data, size_t length);

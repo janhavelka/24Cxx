@@ -33,6 +33,21 @@ static const std::vector<Preset> presets = {
     {V::C512, 65536, 128, 2, 5, 0xFFFF, 0x57, {0x57, 0xFF, 0xFF}, "Zetta ZD24C512A: array and page p.4, address p.6-7, tWR p.12"},
     {V::MICROCHIP_24LC1025, 131072, 128, 2, 5, 0x1FFFF, 0x53, {0x57, 0xFF, 0xFF}, "Microchip 24LC1025 DS20001941L: array and page p.1, tWC p.4, A16 in bit 2 of the address p.8"},
     {V::ST_M24M01, 131072, 256, 2, 5, 0x1FFFF, 0x56, {0x57, 0xFF, 0xFF}, "ST M24M01-R/-DF DocID12943 rev 14: array and page p.1, A16 in bit 0 of the address p.13, tW p.28"},
+    {V::ZETTA_ZD24C32A, 4096, 32, 2, 3, 0xFFF, 0x57, {0x57, 0x0F, 0xFF}, "Zetta ZD24C32A: array and page p.4, address p.6, tWR p.11"},
+    {V::ZETTA_ZD24C128A, 16384, 64, 2, 5, 0x3FFF, 0x57, {0x57, 0x3F, 0xFF}, "Zetta ZD24C128A: array and page p.4, address p.6-7, tWR p.12"},
+    {V::ZETTA_ZD24C256A, 32768, 64, 2, 5, 0x7FFF, 0x57, {0x57, 0x7F, 0xFF}, "Zetta ZD24C256A: array and page p.4, address p.6, tWR p.12 (5 ms, p.1 says 3 ms)"},
+    {V::ZETTA_ZD24C512A, 65536, 128, 2, 5, 0xFFFF, 0x57, {0x57, 0xFF, 0xFF}, "Zetta ZD24C512A: array and page p.4, address p.6-7, tWR p.12"},
+    {V::ZETTA_ZD24C1MA, 131072, 256, 2, 5, 0x1FFFF, 0x56, {0x57, 0xFF, 0xFF}, "Zetta ZD24C1MA: array and page p.5, A16 in bit 0 of the address p.7, tWR p.14"},
+    {V::ST_M24M01_D, 131072, 256, 2, 5, 0x1FFFF, 0x56, {0x57, 0xFF, 0xFF}, "ST M24M01-R/-DF DocID12943 rev 14: as ST_M24M01, order code D p.42"},
+};
+struct Identification { V variant; unsigned page, uniqueId; bool lockState; const char* source; };
+static const Identification identification[] = {
+    {V::ZETTA_ZD24C32A, 32, 8, false, "Zetta ZD24C32A: page p.1 and p.7, unique ID p.1 and p.9, lock p.9"},
+    {V::ZETTA_ZD24C128A, 64, 0, false, "Zetta ZD24C128A: page p.7-8, lock p.10"},
+    {V::ZETTA_ZD24C256A, 64, 0, false, "Zetta ZD24C256A: page p.8, lock p.10"},
+    {V::ZETTA_ZD24C512A, 128, 0, false, "Zetta ZD24C512A: page p.8, lock p.10"},
+    {V::ZETTA_ZD24C1MA, 256, 0, false, "Zetta ZD24C1MA: page p.9, lock p.11"},
+    {V::ST_M24M01_D, 256, 0, true, "ST M24M01-R/-DF DocID12943 rev 14: page p.17, lock p.17, lock status p.21"},
 };
 
 // Keeps the frames of the driver. The clock runs on by itself.
@@ -75,6 +90,13 @@ static void everyPresetHasSource() {
   while (std::strcmp(e::variantName(static_cast<V>(variants)), "invalid") != 0) ++variants;
   CHECK(presets.size() == variants - 1U); // CUSTOM has no values of its own.
   for (size_t i = 0; i < presets.size(); ++i) for (size_t k = 0; k < i; ++k) CHECK(presets[i].variant != presets[k].variant);
+  // Only the parts of the table have an Identification Page.
+  for (unsigned v = 0; v <= variants; ++v) {
+    const Identification* row = nullptr; for (const Identification& i : identification) if (i.variant == static_cast<V>(v)) row = &i;
+    const e::IdentificationPage page = e::identificationPageFor(static_cast<V>(v));
+    CHECK(page.pageBytes == (row ? row->page : 0) && page.uniqueIdBytes == (row ? row->uniqueId : 0) && page.lockStatusReadable == (row && row->lockState));
+    if (row) CHECK(e::geometryFor(row->variant).pageSizeBytes == row->page); // The driver splits both by one size.
+  }
   for (const uint32_t value : {e::geometryFor(V::CUSTOM).capacityBytes, e::geometryFor(static_cast<V>(variants)).capacityBytes}) CHECK(value == 0);
 }
 
@@ -87,6 +109,11 @@ static const Constant constants[] = {
     CONSTANT(cmd::DEFAULT_WRITE_CYCLE_MS, 5, "ZD24C02B p.13: tWR max"),
     CONSTANT(cmd::MAX_WRITE_DATA_BYTES, 128, "limit of this library, not of a chip"),
     CONSTANT(cmd::MAX_READ_CHUNK, 128, "limit of this library, not of a chip"),
+    CONSTANT(cmd::IDENTIFICATION_ADDRESS, 0x58, "M24M01-D p.13, ZD24C32A p.7: 1011b, address pins low"),
+    CONSTANT(cmd::IDENTIFICATION_SELECT, 0x04, "M24M01-D p.17, ZD24C32A p.9: address bit A10, in the high byte"),
+    CONSTANT(cmd::IDENTIFICATION_LOCK_DATA, 0x02, "M24M01-D p.17, ZD24C32A p.9: xxxx xx1x"),
+    CONSTANT(cmd::UNIQUE_ID_BYTES, 8, "ZD24C32A p.9: the first 8 bytes are effective"),
+    CONSTANT(cmd::UNIQUE_ID_READ_BYTES, 32, "ZD24C32A p.9"),
     CONSTANT(cmd::TIMER_QUANTIZATION_MARGIN_MS, 1, "default clock step, not a chip value"),
 };
 static void constantValues() {

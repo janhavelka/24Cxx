@@ -73,6 +73,32 @@ Status BlockingMemory::updateByte(uint32_t address, uint8_t value, bool verify, 
   return update(address, &value, 1, verify, timeoutMs);
 }
 
+Status BlockingMemory::readIdentificationPage(uint32_t offset, uint8_t* data, size_t length, uint32_t timeoutMs) {
+  return run(timeoutMs, [&]() { return _driver.startReadIdentificationPage(offset, data, length, timeoutMs); });
+}
+
+Status BlockingMemory::writeIdentificationPage(uint32_t offset, const uint8_t* data, size_t length, uint32_t timeoutMs) {
+  return run(timeoutMs, [&]() { return _driver.startWriteIdentificationPage(offset, data, length, false, timeoutMs); });
+}
+
+Status BlockingMemory::writeVerifyIdentificationPage(uint32_t offset, const uint8_t* data, size_t length, uint32_t timeoutMs) {
+  return run(timeoutMs, [&]() { return _driver.startWriteIdentificationPage(offset, data, length, true, timeoutMs); });
+}
+
+Status BlockingMemory::readUniqueId(uint8_t (&id)[cmd::UNIQUE_ID_BYTES], uint32_t timeoutMs) {
+  return run(timeoutMs, [&]() { return _driver.startReadUniqueId(id, sizeof(id), timeoutMs); });
+}
+
+Status BlockingMemory::readIdentificationLock(IdentificationLock& state, uint32_t timeoutMs) {
+  const Status status = run(timeoutMs, [&]() { return _driver.startReadIdentificationLock(timeoutMs); });
+  if (status.ok()) state = _last.identificationLock;
+  return status;
+}
+
+Status BlockingMemory::lockIdentificationPagePermanently(PermanentLock consent, uint32_t timeoutMs) {
+  return run(timeoutMs, [&]() { return _driver.startLockIdentificationPagePermanently(consent, timeoutMs); });
+}
+
 Status BlockingMemory::waitUntilReady(uint32_t timeoutMs) {
   const Status preflight = validateBlocking(timeoutMs);
   if (!preflight.ok()) return preflight;

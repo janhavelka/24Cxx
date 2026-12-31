@@ -20,12 +20,18 @@ Status progress() { return Status::Error(Err::IN_PROGRESS, "Transfer in progress
 bool writing(TransferKind k) {
   return k == TransferKind::WRITE || k == TransferKind::FILL ||
          k == TransferKind::VERIFIED_WRITE || k == TransferKind::VERIFIED_FILL ||
-         k == TransferKind::UPDATE || k == TransferKind::VERIFIED_UPDATE;
+         k == TransferKind::UPDATE || k == TransferKind::VERIFIED_UPDATE ||
+         k == TransferKind::IDENTIFICATION_WRITE || k == TransferKind::VERIFIED_IDENTIFICATION_WRITE ||
+         k == TransferKind::IDENTIFICATION_LOCK;
 }
-bool filling(TransferKind k) { return k == TransferKind::FILL || k == TransferKind::VERIFIED_FILL; }
+bool filling(TransferKind k) {
+  return k == TransferKind::FILL || k == TransferKind::VERIFIED_FILL || k == TransferKind::IDENTIFICATION_LOCK;
+}
+bool identification(TransferKind k) { return k >= TransferKind::IDENTIFICATION_READ; }
 bool updating(TransferKind k) { return k == TransferKind::UPDATE || k == TransferKind::VERIFIED_UPDATE; }
 bool verifiedWrite(TransferKind k) {
-  return k == TransferKind::VERIFIED_WRITE || k == TransferKind::VERIFIED_FILL || k == TransferKind::VERIFIED_UPDATE;
+  return k == TransferKind::VERIFIED_WRITE || k == TransferKind::VERIFIED_FILL ||
+         k == TransferKind::VERIFIED_UPDATE || k == TransferKind::VERIFIED_IDENTIFICATION_WRITE;
 }
 // The adapter refused before any traffic: no effect on the chip and no sign of its health.
 bool notStarted(const TransportResult& r) {
@@ -77,8 +83,23 @@ Geometry geometryFor(DeviceVariant v) {
     case DeviceVariant::C256: return {32768, 64, 2, 0, 0, 5};
     case DeviceVariant::C512: return {65536, 128, 2, 0, 0, 5};
     case DeviceVariant::MICROCHIP_24LC1025: return {131072, 128, 2, 1, 2, 5};
-    case DeviceVariant::ST_M24M01: return {131072, 256, 2, 1, 0, 5};
+    case DeviceVariant::ST_M24M01: case DeviceVariant::ST_M24M01_D: return {131072, 256, 2, 1, 0, 5};
+    case DeviceVariant::ZETTA_ZD24C32A: return {4096, 32, 2, 0, 0, 3};
+    case DeviceVariant::ZETTA_ZD24C128A: return {16384, 64, 2, 0, 0, 5};
+    case DeviceVariant::ZETTA_ZD24C256A: return {32768, 64, 2, 0, 0, 5}; // tWR table; page 1 says 3 ms.
+    case DeviceVariant::ZETTA_ZD24C512A: return {65536, 128, 2, 0, 0, 5};
+    case DeviceVariant::ZETTA_ZD24C1MA: return {131072, 256, 2, 1, 0, 5};
     default: return {0, 0, 0, 0, 0, 0};
+  }
+}
+IdentificationPage identificationPageFor(DeviceVariant v) {
+  switch (v) {
+    case DeviceVariant::ZETTA_ZD24C32A: return {32, cmd::UNIQUE_ID_BYTES, false};
+    case DeviceVariant::ZETTA_ZD24C128A: case DeviceVariant::ZETTA_ZD24C256A: return {64, 0, false};
+    case DeviceVariant::ZETTA_ZD24C512A: return {128, 0, false};
+    case DeviceVariant::ZETTA_ZD24C1MA: return {256, 0, false};
+    case DeviceVariant::ST_M24M01_D: return {256, 0, true};
+    default: return {0, 0, false};
   }
 }
 const char* variantName(DeviceVariant v) {
@@ -97,6 +118,12 @@ const char* variantName(DeviceVariant v) {
     case DeviceVariant::MICROCHIP_24LC1025: return "Microchip 24LC1025";
     case DeviceVariant::ST_M24M01: return "ST M24M01";
     case DeviceVariant::CUSTOM: return "custom";
+    case DeviceVariant::ZETTA_ZD24C32A: return "Zetta ZD24C32A";
+    case DeviceVariant::ZETTA_ZD24C128A: return "Zetta ZD24C128A";
+    case DeviceVariant::ZETTA_ZD24C256A: return "Zetta ZD24C256A";
+    case DeviceVariant::ZETTA_ZD24C512A: return "Zetta ZD24C512A";
+    case DeviceVariant::ZETTA_ZD24C1MA: return "Zetta ZD24C1MA";
+    case DeviceVariant::ST_M24M01_D: return "ST M24M01-D";
     default: return "invalid";
   }
 }
@@ -143,6 +170,7 @@ Status EEPROM24Cxx::bind(const Config& c) {
   _config = c;
   _geometry = g;
   _bound = true;
+  _lockSent = false; // Perhaps another chip.
   _health = {};
   _health.state = DriverState::READY;
   invalidateCurrentAddress();
@@ -233,6 +261,15 @@ Status EEPROM24Cxx::transportStatus(const TransportResult& r, size_t tx, size_t 
   return Status::Error(e, "I2C transaction failed", r.detail);
 }
 size_t EEPROM24Cxx::encode(uint32_t address, uint8_t& busAddress) {
+  if (identification(_result.kind)) {
+    // The lock command leaves this function only for its own transfer kind.
+    const bool selected = _result.kind == TransferKind::UNIQUE_ID_READ ||
+        (_result.kind == TransferKind::IDENTIFICATION_LOCK && !_verifyPhase);
+    busAddress = static_cast<uint8_t>(cmd::IDENTIFICATION_ADDRESS | (_config.i2cAddress & 7U));
+    _tx[0] = selected ? cmd::IDENTIFICATION_SELECT : uint8_t{0};
+    _tx[1] = static_cast<uint8_t>(address);
+    return 2;
+  }
   const unsigned bits = 8U * _geometry.wordAddressBytes;
   busAddress = static_cast<uint8_t>(_config.i2cAddress | ((address >> bits) << _geometry.bankAddressShift));
   if (_geometry.wordAddressBytes == 2) _tx[0] = static_cast<uint8_t>(address >> 8U);
@@ -356,7 +393,8 @@ Status EEPROM24Cxx::readTransaction(uint32_t address, size_t length, bool curren
   const Status s = transportStatus(result, current ? 0 : prefix, length);
   nowMs = afterCallback(nowMs);
   track(result, s, nowMs);
-  if (s.ok()) observeRead(address, length);
+  if (identification(_result.kind)) invalidateCurrentAddress(); // The page and the memory share the chip's pointer.
+  else if (s.ok()) observeRead(address, length);
   return s;
 }
 Status EEPROM24Cxx::readChunk(uint32_t address, uint8_t* data, size_t length, bool current) {
@@ -401,7 +439,8 @@ Status EEPROM24Cxx::admit(TransferKind kind, uint32_t address, size_t length, ui
   if (timeoutMs >= HALF_RANGE) return Status::Error(Err::INVALID_PARAM, "Deadline must be below 2^31 ms");
   if (timeoutMs && !_config.nowMs)
     return Status::Error(Err::INVALID_CONFIG, "Timed transfers require a post-callback nowMs hook");
-  if (address > _geometry.capacityBytes || length > static_cast<size_t>(_geometry.capacityBytes - address))
+  const uint32_t capacity = identification(kind) ? identificationPage().pageBytes : _geometry.capacityBytes;
+  if (address > capacity || length > static_cast<size_t>(capacity - address))
     return Status::Error(Err::ADDRESS_OUT_OF_RANGE, "Range exceeds selected memory capacity");
   _result = {};
   _result.kind = kind;
@@ -412,6 +451,7 @@ Status EEPROM24Cxx::admit(TransferKind kind, uint32_t address, size_t length, ui
   if (length && writing(kind)) _result.writeStatus = Status::Error(Err::IN_PROGRESS, "Write not attempted");
   _verifyPhase = kind == TransferKind::VERIFY;
   _updateCompared = false;
+  _lockStep = 0;
   _started = false;
   _deadlineExpired = false;
   _timeoutMs = timeoutMs;
@@ -452,9 +492,9 @@ uint32_t EEPROM24Cxx::allocateRequestId() {
 Status EEPROM24Cxx::request(uint32_t id, TransferKind kind, uint32_t address,
                            uint8_t* data, const uint8_t* source, uint8_t value,
                            size_t length, uint32_t timeout) {
-  if (length && (((kind == TransferKind::READ || kind == TransferKind::CURRENT_READ) && !data) ||
-      ((kind == TransferKind::WRITE || kind == TransferKind::VERIFIED_WRITE ||
-        kind == TransferKind::VERIFY || updating(kind)) && !source)))
+  if (length && (((kind == TransferKind::READ || kind == TransferKind::CURRENT_READ ||
+        kind == TransferKind::IDENTIFICATION_READ || kind == TransferKind::UNIQUE_ID_READ) && !data) ||
+      ((kind == TransferKind::VERIFY || (writing(kind) && !filling(kind))) && !source)))
     return Status::Error(Err::INVALID_PARAM, "Null transfer buffer");
   const Status s = admit(kind, address, length, timeout);
   if (s.ok()) {
@@ -493,6 +533,64 @@ Status EEPROM24Cxx::requestCurrentRead(uint32_t id, uint8_t* p, size_t n, uint32
 Status EEPROM24Cxx::requestUpdate(uint32_t id, uint32_t a, const uint8_t* p, size_t n, bool verify, uint32_t timeout) {
   return ownerRequestId(id) ? request(id, verify ? TransferKind::VERIFIED_UPDATE : TransferKind::UPDATE,
       a, nullptr, p, 0, n, timeout) : invalidRequestId();
+}
+Status EEPROM24Cxx::requestIdentification(uint32_t id, TransferKind kind, uint32_t offset, uint8_t* data,
+                                          const uint8_t* source, uint8_t value, size_t length, uint32_t timeout) {
+  if (!_bound) return Status::Error(Err::NOT_INITIALIZED, "No binding");
+  if (!identificationPage().pageBytes)
+    return Status::Error(Err::UNSUPPORTED, "The selected part has no Identification Page");
+  return request(id, kind, offset, data, source, value, length, timeout);
+}
+Status EEPROM24Cxx::startReadIdentificationPage(uint32_t offset, uint8_t* p, size_t n, uint32_t timeout) {
+  return requestIdentification(0, TransferKind::IDENTIFICATION_READ, offset, p, nullptr, 0, n, timeout);
+}
+Status EEPROM24Cxx::requestReadIdentificationPage(uint32_t id, uint32_t offset, uint8_t* p, size_t n, uint32_t timeout) {
+  return ownerRequestId(id) ? requestIdentification(id, TransferKind::IDENTIFICATION_READ, offset, p, nullptr, 0, n, timeout)
+                            : invalidRequestId();
+}
+Status EEPROM24Cxx::startWriteIdentificationPage(uint32_t offset, const uint8_t* p, size_t n, bool verify, uint32_t timeout) {
+  return requestIdentification(0, verify ? TransferKind::VERIFIED_IDENTIFICATION_WRITE : TransferKind::IDENTIFICATION_WRITE,
+      offset, nullptr, p, 0, n, timeout);
+}
+Status EEPROM24Cxx::requestWriteIdentificationPage(uint32_t id, uint32_t offset, const uint8_t* p, size_t n,
+                                                   bool verify, uint32_t timeout) {
+  return ownerRequestId(id) ? requestIdentification(id, verify ? TransferKind::VERIFIED_IDENTIFICATION_WRITE :
+      TransferKind::IDENTIFICATION_WRITE, offset, nullptr, p, 0, n, timeout) : invalidRequestId();
+}
+Status EEPROM24Cxx::uniqueId(uint32_t id, uint8_t* p, size_t n, uint32_t timeout) {
+  if (_bound && !identificationPage().uniqueIdBytes)
+    return Status::Error(Err::UNSUPPORTED, "The selected part has no unique ID");
+  if (_bound && _config.maxRxBytes < cmd::UNIQUE_ID_READ_BYTES)
+    return Status::Error(Err::INVALID_CONFIG, "The unique ID needs maxRxBytes of 32 or more");
+  if (n != cmd::UNIQUE_ID_BYTES) return Status::Error(Err::INVALID_PARAM, "The unique ID has 8 bytes");
+  return requestIdentification(id, TransferKind::UNIQUE_ID_READ, 0, p, nullptr, 0, n, timeout);
+}
+Status EEPROM24Cxx::startReadUniqueId(uint8_t* p, size_t n, uint32_t timeout) { return uniqueId(0, p, n, timeout); }
+Status EEPROM24Cxx::requestReadUniqueId(uint32_t id, uint8_t* p, size_t n, uint32_t timeout) {
+  return ownerRequestId(id) ? uniqueId(id, p, n, timeout) : invalidRequestId();
+}
+Status EEPROM24Cxx::lockState(uint32_t id, uint32_t timeout) {
+  if (_bound && !identificationPage().lockStatusReadable)
+    return Status::Error(Err::UNSUPPORTED, "No documented way to read the lock state of this part");
+  return requestIdentification(id, TransferKind::IDENTIFICATION_LOCK_READ, 0, nullptr, nullptr, 0, 1, timeout);
+}
+Status EEPROM24Cxx::startReadIdentificationLock(uint32_t timeout) { return lockState(0, timeout); }
+Status EEPROM24Cxx::requestReadIdentificationLock(uint32_t id, uint32_t timeout) {
+  return ownerRequestId(id) ? lockState(id, timeout) : invalidRequestId();
+}
+Status EEPROM24Cxx::lockForEver(uint32_t id, PermanentLock consent, uint32_t timeout) {
+  if (consent != PermanentLock::LOCK_IDENTIFICATION_PAGE_FOREVER)
+    return Status::Error(Err::INVALID_PARAM, "The permanent lock needs its named consent");
+  if (_bound && _lockSent)
+    return Status::Error(Err::ALREADY_SENT, "The lock command already went out; read its effect");
+  return requestIdentification(id, TransferKind::IDENTIFICATION_LOCK, 0, nullptr, nullptr,
+      cmd::IDENTIFICATION_LOCK_DATA, 1, timeout);
+}
+Status EEPROM24Cxx::startLockIdentificationPagePermanently(PermanentLock consent, uint32_t timeout) {
+  return lockForEver(0, consent, timeout);
+}
+Status EEPROM24Cxx::requestLockIdentificationPagePermanently(uint32_t id, PermanentLock consent, uint32_t timeout) {
+  return ownerRequestId(id) ? lockForEver(id, consent, timeout) : invalidRequestId();
 }
 void EEPROM24Cxx::finish(Status s, TransferState stateValue) {
   _result.status = s;
@@ -538,6 +636,64 @@ Status EEPROM24Cxx::pollTransfer(uint32_t id, uint32_t nowMs, size_t maxTransact
   return poll(nowMs, maxTransactions);
 }
 
+void EEPROM24Cxx::awaitWriteCycle(uint8_t busAddress, uint32_t nowMs) {
+  _writePending = true;
+  // The page answers at its own address only on some parts, the memory on all.
+  _writeAddress = identification(_result.kind) ? _config.i2cAddress : busAddress;
+  _ackPolling = _config.i2cProbe != nullptr;
+  // Rounded up to clock steps, plus one: the first step can be almost over.
+  const uint32_t cycle = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
+  _writeWaitMs = ((cycle + _config.clockStepMs - 1U) / _config.clockStepMs + 1U) * _config.clockStepMs;
+  _writeStartedAt = nowMs;
+  _writeTimed = _config.nowMs != nullptr; // Without a clock nowMs is older than the write.
+  _writeElapsed = false;
+}
+// The chip answers the data byte of a page write with ACK if the page is open and
+// with NoAck if it is locked. The repeated START then drops the write. The byte is
+// the one that the page already holds: nothing changes even if a STOP slips in.
+void EEPROM24Cxx::checkLock(uint32_t& nowMs) {
+  IdentificationLock found = IdentificationLock::LOCKED;
+  Status s;
+  if (_lockStep == 1) {
+    uint8_t busAddress = 0;
+    const size_t prefix = encode(0, busAddress);
+    _tx[prefix] = _lockByte;
+    const TransportResult r = _config.i2cWriteRead(busAddress, _tx, prefix + 1U, _rx, 1, _config.i2cTimeoutMs, _config.i2cUser);
+    nowMs = afterCallback(nowMs);
+    if (r.code == TransportCode::NACK_DATA || r.code == TransportCode::NACK_UNSPECIFIED) {
+      _lockStep = 2; // An answer, not a fault. The next read shows that the chip is still there.
+      return;
+    }
+    s = transportStatus(r, prefix + 1U, 1);
+    track(r, s, nowMs);
+    if (!s.ok() && !notStarted(r)) awaitWriteCycle(busAddress, nowMs);
+    found = IdentificationLock::UNLOCKED;
+  } else {
+    s = readTransaction(0, 1, false, nowMs);
+    if (s.ok() && _lockStep == 0) {
+      _lockByte = _rx[0];
+      _lockStep = 1;
+      return;
+    }
+  }
+  const bool locking = _result.kind == TransferKind::IDENTIFICATION_LOCK;
+  if (s.ok()) {
+    _result.identificationLock = found;
+    if (found == IdentificationLock::UNLOCKED) _lockSent = false;
+    if (!locking) _result.bytesCompleted = 1;
+    else if (found == IdentificationLock::LOCKED) {
+      _result.bytesVerified = 1;
+      _result.match = true;
+      _result.writeCommit = WriteCommit::VERIFIED;
+    } else s = Status::Error(Err::VERIFY_MISMATCH, "The chip took the lock command, but the page is still open");
+  }
+  if (locking) {
+    _result.verificationAttempted = true;
+    _result.verifyStatus = s;
+  }
+  finish(s, s.ok() ? TransferState::SUCCEEDED : TransferState::FAILED);
+}
+
 Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
   tick(nowMs);
   if (terminal()) return _result.status;
@@ -575,9 +731,16 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       settleWrite();
       continue;
     }
+    const bool locking = _result.kind == TransferKind::IDENTIFICATION_LOCK;
+    if (_result.kind == TransferKind::IDENTIFICATION_LOCK_READ || (locking && _verifyPhase)) {
+      if (calls == maxTransactions) break;
+      checkLock(nowMs);
+      ++calls;
+      continue;
+    }
     size_t offset = _verifyPhase ? _result.bytesVerified : _result.bytesCompleted;
     if (offset == _result.bytesRequested) {
-      if (verifiedWrite(_result.kind) && !_verifyPhase) {
+      if (!_verifyPhase && (verifiedWrite(_result.kind) || (locking && identificationPage().lockStatusReadable))) {
         _verifyPhase = true;
         continue;
       }
@@ -619,6 +782,7 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       if (filling(_result.kind)) std::memset(_tx + prefix, _fillValue, n);
       else std::memcpy(_tx + prefix, _sourceBuffer + offset, n);
       invalidateCurrentAddress();
+      if (locking) _lockSent = true; // Before the bus: a lost answer must not lead to a second lock command.
       const TransportResult r = _config.i2cWrite(busAddress, _tx, prefix + n, _config.i2cTimeoutMs, _config.i2cUser);
       ++calls;
       nowMs = afterCallback(nowMs);
@@ -631,17 +795,12 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
           ? WriteCommit::ACCEPTED : commit;
       _result.writeStatus = s;
       if (commit == WriteCommit::ACCEPTED) _result.bytesAccepted += n;
+      // The lock did not go out, or a data byte that a locked page would refuse was taken.
+      if (locking ? commit == WriteCommit::NOT_COMMITTED : identification(_result.kind) && commit == WriteCommit::ACCEPTED)
+        _lockSent = false;
       if (commit != WriteCommit::NOT_COMMITTED) {
-        _writePending = true;
-        _pendingLength = commit == WriteCommit::ACCEPTED ? n : 0;
-        _writeAddress = busAddress;
-        _ackPolling = _config.i2cProbe != nullptr;
-        // Rounded up to clock steps, plus one: the first step can be almost over.
-        const uint32_t cycle = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
-        _writeWaitMs = ((cycle + _config.clockStepMs - 1U) / _config.clockStepMs + 1U) * _config.clockStepMs;
-        _writeStartedAt = nowMs;
-        _writeTimed = _config.nowMs != nullptr; // Without a clock nowMs is older than the write.
-        _writeElapsed = false;
+        awaitWriteCycle(busAddress, nowMs);
+        if (commit == WriteCommit::ACCEPTED) _pendingLength = n;
         _result.state = TransferState::WAITING_WRITE_CYCLE;
         if (s.ok() && _config.variant == DeviceVariant::ZETTA_ZD24C02B) {
           _pendingPointer = address - address % _geometry.pageSizeBytes +
@@ -663,7 +822,8 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
         finish(Status::Error(Err::INVALID_PARAM, "Current pointer invalidated during transfer"), TransferState::FAILED);
         break;
       }
-      const Status s = readTransaction(address, n, current, nowMs);
+      const size_t wire = _result.kind == TransferKind::UNIQUE_ID_READ ? cmd::UNIQUE_ID_READ_BYTES : n;
+      const Status s = readTransaction(address, wire, current, nowMs);
       ++calls;
       if (_verifyPhase) {
         _result.verificationAttempted = true;

@@ -7,6 +7,9 @@ address pointer and a maximum write cycle of 5 ms.
 Choose the [memory layout](docs/integration.md#presets-and-custom-geometry)
 for the fitted part before writing. Presets cover common 24C01 through 24C512
 layouts, Microchip 24LC1025 and ST M24M01. Custom geometry is also supported.
+Presets for larger Zetta parts and the ST M24M01-D add their
+[Identification Page](docs/field-helpers.md#identification-page-unique-id-and-permanent-lock)
+with its unique ID and permanent lock.
 An address ACK establishes neither identity nor capacity.
 
 - Read by byte address or from a known current pointer. Writes and fills split

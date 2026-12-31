@@ -61,6 +61,14 @@ task can be stopped for any time in between. The wait then starts with the next
 time given to `poll()` or `tick()` that differs from it. Supply the hook, as the
 examples do, for the shortest safe wait.
 
+The [Identification Page](field-helpers.md#identification-page-unique-id-and-permanent-lock)
+answers at `0x58..0x5F`: the base address plus 8. For these presets the callbacks
+must accept that range too. The read of the lock state calls `i2cWriteRead` with
+three TX bytes, two pointer bytes and one data byte. The chip can refuse the data
+byte; report this as NACK_DATA, or as NACK_UNSPECIFIED if the controller cannot
+name the byte. With another code the state stays UNKNOWN. ACK probes always go to
+the base address.
+
 Current-address access requires explicit `supportsCurrentAddressRead = true`.
 Then `i2cWriteRead` must also accept a null TX pointer with zero TX length and
 issue a pure read. Existing adapters can leave this capability disabled. The
@@ -120,7 +128,8 @@ The sibling-compatible `requestRead`, `requestWrite`, `requestFill`,
 scheduler. Explicit-ID overloads accept
 `1..0x7FFFFFFF`; `start*` and unqualified requests allocate upper-half IDs.
 `requestVerifiedWrite` and `requestVerifiedFill` accept explicit IDs and can
-span multiple physical pages. Inspect `TransferResult::requestId`, or pass the
+span multiple physical pages. The calls for the Identification Page, the unique
+ID and the permanent lock have `start*` and `request*` forms with the same rules. Inspect `TransferResult::requestId`, or pass the
 ID to `pollTransfer`, `cancelTransfer`, `timeoutTransfer` and
 `takeTransferResult`. A mismatched ID returns BUSY with
 `BusyDetail::REQUEST_ID_MISMATCH` without consuming a result, advancing the
@@ -188,6 +197,7 @@ and a pending write-cycle barrier stay.
 | comparisonAttempted / compareStatus | Whether an update comparison ran and its latest transport outcome |
 | writeCommit | Aggregate NOT_APPLICABLE, NOT_COMMITTED, ACCEPTED, INDETERMINATE or VERIFIED effect evidence |
 | lastChunkCommit | Effect evidence for the most recent physical write chunk |
+| identificationLock | Lock state that the chip showed: UNKNOWN, UNLOCKED or LOCKED |
 | failedChunkOffset / failedChunkLength | Request-relative failed read/write chunk or mismatch; cancellation/deadline uses phase progress (verification prefix during readback), with pending-write length when applicable |
 | status / writeStatus | Overall completion versus the most recent physical write result |
 | verificationAttempted / verifyStatus | Whether readback was attempted and its most recent transport/content outcome |
@@ -240,15 +250,16 @@ static message. `errorName()`/`toString()` give the symbolic name.
 | OK | Success; for `start*`/`request*`, admission only |
 | IN_PROGRESS | `poll()` returned while the operation continues |
 | NOT_INITIALIZED | No binding |
-| INVALID_CONFIG | Bind validation failed; a nonzero deadline without `nowMs`; `BlockingMemory` without a clock or wait callback |
-| INVALID_PARAM | Null buffer, owner request ID outside `1..0x7FFFFFFF`, deadline of 2^31 ms or more, `readOnce` not fitting one transaction, unknown or invalidated current pointer |
-| ADDRESS_OUT_OF_RANGE | Range beyond the selected capacity, or a current read crossing a bank |
+| INVALID_CONFIG | Bind validation failed; a nonzero deadline without `nowMs`; `BlockingMemory` without a clock or wait callback; unique ID with `maxRxBytes` below 32 |
+| INVALID_PARAM | Null buffer, unique ID length other than 8, permanent lock without the named consent, owner request ID outside `1..0x7FFFFFFF`, deadline of 2^31 ms or more, `readOnce` not fitting one transaction, unknown or invalidated current pointer |
+| ADDRESS_OUT_OF_RANGE | Range beyond the selected capacity or the Identification Page, or a current read crossing a bank |
 | BUSY | Active work, an unconsumed result, a pending write cycle or a mismatched request ID; `detail` is a `BusyDetail`: TRANSFER_ACTIVE (2), RESULT_PENDING (7), REQUEST_ID_MISMATCH (8), WRITE_CYCLE (10) |
 | NO_RESULT | No transfer to poll, cancel or time out, or no terminal result to take |
 | CANCELLED | `cancel()`/`cancelTransfer()`, or `end()` during active work |
 | TIMEOUT | Logical or owner deadline (`timeoutMs`, `timeoutTransfer()`); not a bus timeout |
-| VERIFY_MISMATCH | Readback differs; `detail` is the request-relative offset |
-| UNSUPPORTED | Current-address read without `supportsCurrentAddressRead` |
+| VERIFY_MISMATCH | Readback differs; `detail` is the request-relative offset. After the permanent lock: the page is still open |
+| UNSUPPORTED | Current-address read without `supportsCurrentAddressRead`; Identification Page, unique ID or lock state on a part that does not have it |
+| ALREADY_SENT | A second permanent lock before the chip showed that the page is open |
 | I2C_NACK_ADDR, I2C_NACK_DATA, I2C_NACK | Transport NACK_ADDRESS, NACK_DATA, NACK_UNSPECIFIED |
 | I2C_TIMEOUT | Transport TIMEOUT (callback or controller) |
 | I2C_BUS | Transport BUS_ERROR |
@@ -281,8 +292,9 @@ selected layout only when `bound` is true. `currentAddressKnown()` and
 when idle) inspect the active or retained transfer without consuming it. All of
 these are bus-silent. The free functions `geometryFor()`, `variantName()`,
 `errorName()`, `transportCodeName()`, `writeCommitName()`, `driverStateName()`,
-`transferKindName()`, `transferStateName()` and the `toString()` overloads
-return preset layouts and static names for diagnostics.
+`transferKindName()`, `transferStateName()`, `identificationLockName()`,
+`identificationPageFor()` and the `toString()` overloads return preset layouts
+and static names for diagnostics.
 
 ## Family and platform boundaries
 
@@ -312,9 +324,17 @@ clear. Select the exact layout or provide validated custom geometry.
 | `C512` | `24c512` | 65,536 | 128 | 2 | none | 0x50..0x57 |
 | `MICROCHIP_24LC1025` | `24lc1025` | 131,072 | 128 | 2 | 1 (2) | 0x50..0x53 |
 | `ST_M24M01` | `m24m01` | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
+| `ZETTA_ZD24C32A` | none yet | 4,096 | 32 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C128A` | none yet | 16,384 | 64 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C256A` | none yet | 32,768 | 64 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C512A` | none yet | 65,536 | 128 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C1MA` | none yet | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
+| `ST_M24M01_D` | none yet | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
 
-Every preset uses a 5 ms tWR; raise `Config::writeCycleMs` if the fitted part
-needs longer. A smaller preset page remains safe on a part whose page size it
+The last six add the [Identification Page](field-helpers.md#identification-page-unique-id-and-permanent-lock)
+to the layout of `C32`, `C128`, `C256`, `C512` and `ST_M24M01`. Every preset uses
+a 5 ms tWR, only `ZETTA_ZD24C32A` 3 ms; raise `Config::writeCycleMs` if the
+fitted part needs longer. A smaller preset page remains safe on a part whose page size it
 divides (for example the 8-byte `C02` page on a 16-byte-page 24C02), at the cost
 of more write cycles. `C02` has the Zetta geometry but uses the generic pointer
 tracking described in the [field helper guide](field-helpers.md#current-address-reads).
@@ -329,9 +349,9 @@ for one pointer byte, 64 KiB for two), `bankAddressBits` is 0..3,
 2^`bankAddressBits` banks, and `writeCycleMs` is 1..1000. Validation cannot
 confirm that the geometry matches the fitted chip.
 
-The common driver covers the main EEPROM array. Vendor-specific identification,
-lockable pages, security registers, proprietary reset and high-speed protocols
-are outside the common API. WP GPIO control, record formats, journaling and
+The common driver covers the main EEPROM array and the Identification Page of
+the presets that have one. Security registers, proprietary reset and high-speed
+protocols of other parts are outside the common API. WP GPIO control, record formats, journaling and
 power-failure recovery belong to the application.
 Optional endian/CRC codecs and WP/recovery example hooks assist that policy
 without placing pins, allocation or platform delays in the core.

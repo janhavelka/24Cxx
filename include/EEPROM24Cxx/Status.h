@@ -34,7 +34,8 @@ enum class Err : uint8_t {
   UNSUPPORTED = 17, ///< Feature not enabled by the transport, such as pure current-address reads.
   NO_RESULT = 18, ///< No active transfer or terminal result to act on.
   CANCELLED = 19, ///< Transfer cancelled by cancel(), cancelTransfer() or end().
-  I2C_NACK = 20 ///< Transport reported TransportCode::NACK_UNSPECIFIED.
+  I2C_NACK = 20, ///< Transport reported TransportCode::NACK_UNSPECIFIED.
+  ALREADY_SENT = 21 ///< A permanent command already went out. Read its effect, the driver does not repeat it.
 };
 /// @brief Reason carried in Status::detail when the code is Err::BUSY.
 enum class BusyDetail : int32_t {
@@ -67,6 +68,7 @@ constexpr const char* errorName(Err e) {
     case Err::NO_RESULT: return "NO_RESULT";
     case Err::CANCELLED: return "CANCELLED";
     case Err::I2C_NACK: return "I2C_NACK";
+    case Err::ALREADY_SENT: return "ALREADY_SENT";
     default: return "UNKNOWN";
   }
 }

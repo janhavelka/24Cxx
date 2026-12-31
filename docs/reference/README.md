@@ -65,7 +65,7 @@ The following are representative geometries, **not a universal guarantee for eve
 | ZD24C1MA / ST M24M01-R/DF | 131,072 | 256 | 2, MSB first | **bit 0 = offset bit 16** |
 | Microchip 24AA/LC/FC1025 | 131,072 | 128 | 2, MSB first | **bit 2 = offset bit 16** |
 
-The driver's presets are listed in the [integration guide](../integration.md#presets-and-custom-geometry). A generic preset can use a smaller page than the fitted device. For example, `C02` uses 8-byte pages. The two 1-Mbit presets differ in both page size and bank selection. The ZD24C1MA layout matches the ST M24M01 preset. Check the fitted part's datasheet before selecting a preset.
+The driver's presets are listed in the [integration guide](../integration.md#presets-and-custom-geometry). A generic preset can use a smaller page than the fitted device. For example, `C02` uses 8-byte pages. The two 1-Mbit presets differ in both page size and bank selection. The ZD24C1MA has the layout of the ST M24M01. Check the fitted part's datasheet before selecting a preset.
 
 The [ZD24C1MA addressing figure](datasheets/zetta-zd24c1ma-page7.png) was visually checked. Microchip 24XX1025 has an additional A2-pin wiring requirement (tie high) and cannot sequentially read across its 64-KiB halves. Its bank layout must remain separate from the Zetta layout.
 
@@ -73,7 +73,33 @@ ST M24M01-R/DF has E2 and E1 chip-enable inputs: valid base addresses are `0x50`
 
 A generic density name also does not guarantee address-pin decoding. Some Microchip small B-series devices ignore pins that other vendors use for chip selection, so several scanned addresses can be aliases of one EEPROM. On banked devices, the base address must leave the bank-selection bits clear.
 
-Some larger Zetta/ST variants add identification pages and irreversible lock commands. These are device-specific extensions, separate from the normal array; their presence in an archived datasheet does not mean this library implements or should probe them. FRAM, SPD, MAC-address parts, secure memories and SPI 25xx devices require their own reviewed behavior.
+FRAM, SPD, MAC-address parts, secure memories and SPI 25xx devices require their own reviewed behavior.
+
+### Identification Page and its permanent lock
+
+Some larger Zetta and ST parts add one page beside the normal array and a command that locks it for ever. The driver has presets for the parts below. All of them use the device type `1011b` (`0x58` plus the address pins) and two address bytes. Page numbers are PDF pages.
+
+| Part | Page bytes | tWR max | Write | Read | Lock | Extra |
+|---|---:|---:|---|---|---|---|
+| ZD24C32A | 32 (p. 1) | 3 ms (p. 11) | p. 7 | p. 9 | p. 9 | Unique ID, pp. 1 and 9 |
+| ZD24C128A | 64 | 5 ms (p. 12) | pp. 7-8 | p. 10 | p. 10 | none |
+| ZD24C256A | 64 | 5 ms (p. 12) | p. 8 | p. 9 | p. 10 | none |
+| ZD24C512A | 128 | 5 ms (p. 12) | p. 8 | p. 10 | p. 10 | none |
+| ZD24C1MA | 256 | 5 ms (p. 14) | p. 9 | p. 11 | p. 11 | none |
+| ST M24M01-D | 256 | 5 ms (p. 28) | p. 17 | p. 20 | p. 17 | Lock status, p. 21; order code D, p. 42 |
+
+| Operation | Bytes after the device address |
+|---|---|
+| Write, read | Address with bit 10 = 0, offset in the low byte. The range must not pass the end of the page |
+| Permanent lock | Address with bit 10 = 1, then one data byte `xxxx xx1x`. The driver sends `04 00 02` |
+| Unique ID (ZD24C32A) | Address with bit 10 = 1 and all other bits 0, then a read of 32 bytes. The first 8 are the ID |
+| Lock status (M24M01-D) | Page write with one data byte, broken off by a START. ACK for the data byte = open, no ACK = locked |
+
+- A locked page gives no ACK for the data bytes of a page write. The M24M01 does the same for every write while its write control pin is high (pp. 15-16), so the lock status does not tell the two apart.
+- The ZD24C256A sheet names 3 ms on page 1 and 5 ms in the timing table. The preset uses the table.
+- The Zetta sheets give no way to read the lock state and do not say what happens after a truncated page write. The driver does not try it there.
+- The ZD24C64A sheet names the page only as an ordering option, without a command. `C64` therefore has none.
+- The M24M01-D loads one address counter for the memory and the page (p. 20). The driver assumes the same for the Zetta parts and forgets the pointer.
 
 ## Archived document inventory
 
