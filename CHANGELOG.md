@@ -11,11 +11,13 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 - Presets for Zetta ZD24C32A, ZD24C128A, ZD24C256A, ZD24C512A, ZD24C1MA and
   ST M24M01-D with their Identification Page: calls to read and write it, to
   read the unique ID (ZD24C32A) and the lock state (M24M01-D). Other presets
-  answer UNSUPPORTED and work as before.
+  answer UNSUPPORTED and work as before. The state LOCKED needs a transport that
+  can name the refused byte. The ESP32 cannot, so a locked page stays UNKNOWN there.
 - `startLockIdentificationPagePermanently()`, its `request*` form and
   `BlockingMemory::lockIdentificationPagePermanently()` lock that page for ever.
   They need a named consent, send the command once and answer ALREADY_SENT until
-  the chip shows that the page is open. No other call can lock the page.
+  the chip shows that the page is open. A successful `bind()` lifts this guard,
+  because the new binding can be another chip. No other call can lock the page.
 - `Config::clockStepMs` for clocks with steps longer than 1 ms, such as a 10 ms
   scheduler tick. The write-cycle wait is rounded up to whole steps, plus one.
 - `invalidateDeviceState()` tells the driver that the chip may have restarted.
@@ -36,8 +38,11 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   answer within the write cycle but returns after it. The driver now decides by
   the time the probe started, and the next `poll()` probes again. Before, such a
   late return ended the write with I2C_NACK_ADDR and one tracked failure.
-- Without a clock hook, the write-cycle wait now starts with the first time that
-  the driver gets after the write. Before, it counted from the time given to
+- The deadline of a `BlockingMemory` call now counts from the start of the call.
+  Before, it started with the first poll, so a task that was stopped in between
+  could still start a write after the limit.
+- Without a clock hook, the write-cycle wait now starts with the first later time
+  that the driver gets after the write. Before, it counted from the time given to
   `poll()` plus the callback timeouts, so a task stopped between its clock
   reading and the write could end the wait while the chip was still busy.
   `writeReadyAtMs` is only the earliest possible value until that first time.

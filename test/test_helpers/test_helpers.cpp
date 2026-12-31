@@ -16,11 +16,17 @@ struct Model {
   unsigned writes = 0, calls = 0, failAt = 0;
   uint32_t waitOverrun = 0, callMs = 0;
   bool wp = false, stalled = false, advanceClockSample = false;
+  // One call under test: its limit counts from its first look at the clock.
+  uint32_t limit = 0, started = 0; unsigned samples = 0, jumpAt = 0; bool late = false;
+  void watch(uint32_t newLimit, unsigned newJumpAt) { limit = newLimit; samples = 0; jumpAt = newJumpAt; late = false; }
   static uint32_t clock(void* user) {
     auto& model = *static_cast<Model*>(user);
     if (model.advanceClockSample) ++model.ms;
+    if (++model.samples == model.jumpAt) model.ms += 100;
+    if (model.samples == 1) model.started = model.ms;
     return model.ms;
   }
+  void frame() { ++calls; if (limit && ms - started >= limit) late = true; ms += callMs; }
   static void wait(uint32_t milliseconds, void* user) {
     auto& model = *static_cast<Model*>(user);
     if (!model.stalled) model.ms += milliseconds + model.waitOverrun;
@@ -28,8 +34,8 @@ struct Model {
   static e::TransportResult read(uint8_t, const uint8_t* tx, size_t txLength,
       uint8_t* rx, size_t length, uint32_t, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.calls; model.ms += model.callMs;
-    if (model.ms < model.readyAt) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS);
+    model.frame();
+    if (model.ms - model.readyAt >= 0x80000000U) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS);
     if (model.failAt == model.calls) {
       std::memset(rx, 0xDE, length);
       return e::TransportResult::Error(e::TransportCode::TIMEOUT);
@@ -40,8 +46,8 @@ struct Model {
   }
   static e::TransportResult write(uint8_t, const uint8_t* tx, size_t length, uint32_t, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.writes; ++model.calls; model.ms += model.callMs;
-    if (model.ms < model.readyAt) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
+    ++model.writes; model.frame();
+    if (model.ms - model.readyAt >= 0x80000000U) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
     if (model.failAt == model.calls) return e::TransportResult::Error(e::TransportCode::TIMEOUT);
     const uint8_t page = static_cast<uint8_t>(tx[0] & 0xF8U);
     for (size_t i = 1; i < length; ++i) {
@@ -118,6 +124,21 @@ static int earlierWriteCycle() {
   const e::Status rebind = field.begin(model.config()); // Has no deadline.
   CHECK(rebind.is(e::Err::BUSY) && rebind.detail == WRITE_CYCLE && model.ms == leftAt && model.calls == calls);
   CHECK(field.readByte(0, bytes[0]).ok());
+  // No frame starts at or after the limit of the call, wherever the clock moves on: with
+  // every look at it, or in one jump because the task was stopped. Also when it wraps.
+  for (const uint32_t startMs : {1000U, 0xFFFFFFF0U}) for (const bool cycle : {false, true}) for (const auto& method : methods) {
+    for (uint32_t limit = 1; limit <= 40; ++limit) for (const unsigned jumpAt : {0U, 2U, 3U, 4U, 5U, 6U, 7U, 8U}) {
+      CHECK(field.waitUntilReady().ok()); model.ms = model.readyAt = startMs; // Nothing is pending any more.
+      CHECK(field.readByte(0, bytes[0]).ok()); if (cycle) CHECK(leaveCycle());
+      calls = model.calls; model.watch(limit, jumpAt); model.advanceClockSample = jumpAt == 0;
+      const e::Status s = method(limit); const bool sent = model.calls != calls;
+      model.advanceClockSample = false; CHECK(!model.late && (s.ok() || s.is(e::Err::TIMEOUT)));
+      if (!cycle && (jumpAt == 2 || jumpAt == 3)) // Between the start of the call and its first poll.
+        CHECK(!sent && s.is(e::Err::TIMEOUT) && s.detail == 0 && field.lastResult().state == e::TransferState::TIMED_OUT && field.lastResult().bytesAccepted == 0);
+      if (cycle && jumpAt == 0 && limit <= 5) CHECK(!sent && s.detail == WRITE_CYCLE && field.lastResult().bytesAccepted == 1); // The wait took it all.
+      CHECK(!device.settingsSnapshot().resultPending && !device.isTransferBusy()); model.watch(0, 0);
+    }
+  }
   return 0;
 }
 

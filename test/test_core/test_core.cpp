@@ -21,6 +21,7 @@ struct Bus {
   std::vector<Frame> frames;
   uint32_t ms = 0, busyUntil = 0, callbackAdvance = 0, observedTimeout = 0, pointer = 0;
   uint32_t probeReturnDelay = 0; // Time between the answer on the bus and the callback's return.
+  uint32_t clockStep = 1, clockOrigin = 0;
   bool busy = false;
   unsigned calls = 0, writes = 0, reads = 0, probes = 0, failAt = 0;
   bool failAll = false, acceptFailedWrite = false, writeProtected = false;
@@ -33,7 +34,7 @@ struct Bus {
     const uint32_t word = geometry.wordAddressBytes == 1 ? tx[0] : (static_cast<uint32_t>(tx[0]) << 8U) | tx[1];
     return (bank << (8U * geometry.wordAddressBytes)) | word;
   }
-  static uint32_t clock(void* p) { return static_cast<Bus*>(p)->ms; }
+  static uint32_t clock(void* p) { auto& b = *static_cast<Bus*>(p); return b.ms - (b.ms - b.clockOrigin) % b.clockStep; }
   static e::TransportResult write(uint8_t slave, const uint8_t* tx, size_t length, uint32_t timeout, void* p) {
     auto& b = *static_cast<Bus*>(p); ++b.calls; ++b.writes; b.observedTimeout = timeout; b.ms += b.callbackAdvance;
     if (!b.ready()) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
@@ -203,6 +204,45 @@ static void clocklessWaitStartsAfterWrite() {
     else { CHECK(d.poll(16).ok()); CHECK(d.takeResult(r).ok() && r.bytesCompleted == 1); }
   }
 }
+// A write from start to start + 10. No time that is not later than start can begin its wait.
+static void clocklessWaitNeedsLaterTime() {
+  uint8_t bytes[9] = {}, out = 0; e::TransferResult r;
+  for (const uint32_t start : {100U, 3U, 0xFFFFFFF8U, 70000U}) for (const bool cancelled : {false, true}) {
+    Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.nowMs = nullptr; b.ms = start; b.callbackAdvance = 10;
+    CHECK(d.bind(c).ok()); CHECK(d.startWrite(0, bytes, 9).ok()); CHECK(d.poll(start).inProgress()); b.callbackAdvance = 0;
+    if (cancelled) { CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok()); CHECK(d.startRead(0, &out, 1).ok()); }
+    for (const uint32_t older : {0U, 1U, 10U, 60000U}) { d.tick(start - older); CHECK(d.poll(start, 50).inProgress() && b.calls == 1); }
+    for (uint32_t t = start + 10; t != start + 16; ++t) { b.ms = t; CHECK(d.poll(t, 50).inProgress() && b.calls == 1); }
+    b.ms = start + 16; const auto next = d.poll(b.ms); CHECK(b.calls == 2 && (cancelled ? next.ok() : next.inProgress()));
+  }
+}
+// The first later time can come from another clock than the one of the write. Its step counts then.
+static void clockChangesDuringClocklessWait() {
+  enum class Way { END, REBIND, CLOCKLESS_FIRST, FAILED_BINDS };
+  struct Case { Way way; uint32_t oldStep, newStep, cycle, wait; };
+  uint8_t byte = 0x5A; e::TransferResult r;
+  for (const uint32_t base : {0U, 0xFFFFFF9CU, 0xFFFFFF90U}) // The time wraps between or before the readings.
+    for (const Case x : {Case{Way::END, 1, 10, 0, 20}, Case{Way::REBIND, 1, 10, 0, 20}, Case{Way::CLOCKLESS_FIRST, 1, 10, 0, 20},
+             Case{Way::FAILED_BINDS, 1, 10, 0, 20}, Case{Way::END, 1, 10, 14, 30}, Case{Way::END, 10, 1, 0, 20}, Case{Way::END, 1, 1, 0, 6}}) {
+      Bus b; e::EEPROM24Cxx d; auto old = b.config(); old.nowMs = nullptr; old.clockStepMs = x.oldStep; old.writeCycleMs = x.cycle;
+      auto c = b.config(); if (x.cycle) b.geometry.writeCycleMs = x.cycle; // The chip needs that long too.
+      c.clockStepMs = x.newStep; b.clockStep = x.newStep; b.clockOrigin = base; b.ms = base + 99; b.callbackAdvance = 10;
+      CHECK(d.bind(old).ok()); CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(b.ms).inProgress() && b.ms == base + 109); b.callbackAdvance = 0;
+      CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok()); const uint32_t firstTime = Bus::clock(&b); const auto calls = b.calls;
+      if (x.way != Way::REBIND) d.end();
+      if (x.way == Way::CLOCKLESS_FIRST) { auto between = c; between.nowMs = nullptr; CHECK(d.bind(between).ok()); }
+      if (x.way == Way::FAILED_BINDS) {
+        auto bad = c; for (const uint32_t step : {0U, 1001U}) { bad.clockStepMs = step; CHECK(d.bind(bad).is(e::Err::INVALID_CONFIG) && d.begin(bad).is(e::Err::INVALID_CONFIG)); }
+        bad = c; bad.i2cWrite = nullptr; CHECK(d.bind(bad).is(e::Err::BUSY));
+      }
+      if (x.way == Way::REBIND || x.way == Way::CLOCKLESS_FIRST) CHECK(d.bind(c).ok());
+      for (; b.ms != firstTime + x.wait; ++b.ms) {
+        const auto s = d.isBound() ? d.readByte(0, byte) : d.begin(c);
+        CHECK(s.is(e::Err::BUSY) && b.calls == calls && d.settingsSnapshot().writeReadyAtMs == firstTime + x.wait);
+      }
+      CHECK(b.ready() && d.begin(c).ok() && b.calls == calls + 1);
+    }
+}
 static void pendingWriteCycleWithoutClock() {
   uint8_t byte = 0x5A, out = 0xCC; e::TransferResult r;
   Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.nowMs = nullptr; c.i2cProbe = Bus::probe; c.supportsCurrentAddressRead = true;
@@ -248,6 +288,8 @@ static void clockSteps() {
     CHECK(e.bind(k).ok()); CHECK(e.startWrite(0, &byte, 1).ok()); CHECK(e.poll(1000).inProgress());
     CHECK(e.settingsSnapshot().writeReadyAtMs == 1000 + x.wait);
     m.ms = 999 + x.wait; CHECK(e.poll(m.ms).inProgress()); ++m.ms; CHECK(e.poll(m.ms).ok());
+    e::TransferResult r; CHECK(e.takeResult(r).ok()); k.clockStepMs = 1; k.writeCycleMs = 0; // The next write has its own wait.
+    CHECK(e.bind(k).ok()); CHECK(e.startWrite(0, &byte, 1).ok()); CHECK(e.poll(m.ms).inProgress() && e.settingsSnapshot().writeReadyAtMs == m.ms + 6);
   }
 }
 static void chipRestart() {
@@ -901,6 +943,8 @@ int main() {
     {"cancellation deadlines rollover", cancellationDeadlineAndRollover}, {"ACK faults and buffer limits", ackFaultsAndBufferLimits},
     {"ACK answer returned after the write time", ackAnswerReturnedAfterWriteTime},
     {"clockless wait starts after the write", clocklessWaitStartsAfterWrite},
+    {"clockless wait needs a later time", clocklessWaitNeedsLaterTime},
+    {"clock change during a clockless wait", clockChangesDuringClocklessWait},
     {"pending write cycle without a clock", pendingWriteCycleWithoutClock},
     {"pending write cycle with a clock", pendingWriteCycleWithClock}, {"clock steps", clockSteps},
     {"chip restart", chipRestart}, {"refused before traffic", refusedBeforeTraffic},

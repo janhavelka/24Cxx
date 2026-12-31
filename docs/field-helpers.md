@@ -88,10 +88,14 @@ The driver sends the command once and never repeats it. Read `lastResult()`:
 | OK, `writeCommit` VERIFIED, `identificationLock` LOCKED | The chip confirmed the lock (`ST_M24M01_D`) |
 | OK, `writeCommit` ACCEPTED, `identificationLock` UNKNOWN | The chip accepted the command (Zetta). Only a later page write that it refuses shows the lock |
 | VERIFY_MISMATCH, `identificationLock` UNLOCKED | The chip accepted the command, but the page is still open |
-| Error, `writeCommit` NOT_COMMITTED | The command did not take effect |
-| Error, `writeCommit` INDETERMINATE or ACCEPTED | The answer got lost: the page can be locked |
+| Error, `writeStatus` OK, `identificationLock` UNKNOWN | The chip accepted the command, but the state was not proven: the transport cannot name the refused byte (ESP32, see below), or the deadline came first |
+| TIMEOUT, `writeCommit` ACCEPTED, `identificationLock` LOCKED | The chip confirmed the lock, but after the deadline |
+| TIMEOUT, `writeCommit` NOT_APPLICABLE | The deadline came first, nothing was sent |
+| Error, `writeCommit` NOT_COMMITTED | This command did not take effect. The page can be locked since an earlier time |
+| Error, `writeStatus` not OK, `writeCommit` INDETERMINATE or ACCEPTED | The answer got lost: the page can be locked |
 
 After a command that went out, the driver refuses the call with ALREADY_SENT.
+`lastResult()` then belongs to an earlier request.
 It allows a second one only when the chip has shown that the page is open: by
 the lock state UNLOCKED, or by a page write that it accepted. `bind()` also
 allows it, because the new binding can be another chip. A restart of the host
@@ -100,6 +104,14 @@ forgets everything. Read the state first then.
 A locked page acknowledges its address but no data byte. A page write then fails
 with the NACK of the transport and `bytesAccepted` stays 0. An open page with WP
 high answers in the same way on some parts, so keep WP low for these calls.
+
+The state LOCKED needs a transport that proves the refusal of exactly the data
+byte. The I2C drivers of the ESP32 (ESP-IDF 5.5 to 6.1 and Arduino) report a NACK
+without its byte. There a read of the state can prove UNLOCKED, but with a locked
+page it fails and the state stays UNKNOWN. An application can find out with a real
+write: write other data to the page, wait for the write cycle and read the page.
+Unchanged content means that the page is locked or WP is high. An open page now
+holds the other data.
 
 ## Example for the permanent lock
 

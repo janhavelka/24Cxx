@@ -24,7 +24,9 @@ using WaitMsFn = void (*)(uint32_t milliseconds, void* user);
 ///
 /// Memory methods require Config::nowMs, a bounded application wait callback
 /// and a deadline of 1..0x7FFFFFFF ms. Each request alternates one-callback
-/// polls with 1 ms waits. crc32() shares one deadline across its read requests.
+/// polls with 1 ms waits. The deadline counts from the start of the call: at or
+/// after it no transfer starts, also if the task was stopped before the first
+/// poll. crc32() shares one deadline across its read requests.
 /// waitUntilReady() advances time without admitting a request or accessing the
 /// bus. A stalled clock causes a timeout after 1024 consecutive waits. Deadlines
 /// cannot preempt a physical callback or a blocked wait.
@@ -213,10 +215,13 @@ class BlockingMemory {
   Status readIdentificationLock(IdentificationLock& state, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
   /// @brief PERMANENT lock of the Identification Page. Nothing can undo it.
   ///
-  /// Sends the command once. After any failure except a proven NOT_COMMITTED, or
-  /// TIMEOUT with the detail BusyDetail::WRITE_CYCLE, the page may be locked;
-  /// see EEPROM24Cxx::startLockIdentificationPagePermanently().
-  /// lastResult() says whether the chip confirmed the lock.
+  /// Sends the command once; see EEPROM24Cxx::startLockIdentificationPagePermanently().
+  /// lastResult() says whether the chip confirmed the lock. After a failure the
+  /// page may be locked. This call did not lock it if its own result has the
+  /// evidence NOT_COMMITTED or NOT_APPLICABLE (nothing was sent), or if it returns
+  /// TIMEOUT with the detail BusyDetail::WRITE_CYCLE. Even then the page can be
+  /// locked since an earlier time. After a refusal such as ALREADY_SENT,
+  /// lastResult() belongs to an earlier request.
   /// @param consent Must be PermanentLock::LOCK_IDENTIFICATION_PAGE_FOREVER.
   /// @param timeoutMs Deadline, 1..0x7FFFFFFF ms.
   /// @return Terminal status, or a preflight/admission failure such as ALREADY_SENT.
@@ -434,22 +439,23 @@ class BlockingMemory {
   Status validateBlocking(uint32_t timeout) const;
   Status singleChunk(uint32_t address, size_t length, bool writing) const;
   void observeClock(uint32_t& previous, unsigned& stalled) const;
-  Status runAdmitted(Status admitted);
-  /// Wait without bus traffic. On success @p timeoutMs holds the rest of the time.
-  Status settleWriteCycle(uint32_t started, uint32_t& timeoutMs);
+  Status runAdmitted(uint32_t started);
+  Status settleWriteCycle(uint32_t started, uint32_t timeoutMs); ///< Wait without bus traffic.
   template <typename Admit>
   Status run(uint32_t timeout, Admit admit) {
     const Status preflight = validateBlocking(timeout);
-    if (!preflight.ok()) return preflight;
-    const uint32_t started = now();
-    Status admitted = admit(timeout);
+    return preflight.ok() ? runFrom(now(), timeout, admit) : preflight;
+  }
+  template <typename Admit>
+  Status runFrom(uint32_t started, uint32_t timeout, Admit admit) {
+    Status admitted = admit();
     const int32_t writeCycle = static_cast<int32_t>(BusyDetail::WRITE_CYCLE);
     if (admitted.is(Err::BUSY) && admitted.detail == writeCycle) {
       if (!settleWriteCycle(started, timeout).ok())
         return Status::Error(Err::TIMEOUT, "Earlier write cycle outlasted the deadline", writeCycle);
-      admitted = admit(timeout);
+      admitted = admit();
     }
-    return runAdmitted(admitted);
+    return admitted.ok() ? runAdmitted(started) : admitted;
   }
   template <size_t N, typename Value, typename Decode>
   Status readValue(uint32_t address, Value& value, uint32_t timeout, Decode decode) {

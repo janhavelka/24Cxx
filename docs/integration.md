@@ -58,16 +58,16 @@ With `Config::nowMs`, the driver starts the programming wait at the time that it
 reads after the write callback returns. Without a clock hook, it does not know
 when the write ended: the time given to `poll` is older than the write, and a
 task can be stopped for any time in between. The wait then starts with the next
-time given to `poll()` or `tick()` that differs from it. Supply the hook, as the
+time given to `poll()` or `tick()` that is later. Supply the hook, as the
 examples do, for the shortest safe wait.
 
 The [Identification Page](field-helpers.md#identification-page-unique-id-and-permanent-lock)
 answers at `0x58..0x5F`: the base address plus 8. For these presets the callbacks
 must accept that range too. The read of the lock state calls `i2cWriteRead` with
-three TX bytes, two pointer bytes and one data byte. The chip can refuse the data
-byte; report this as NACK_DATA, or as NACK_UNSPECIFIED if the controller cannot
-name the byte. With another code the state stays UNKNOWN. ACK probes always go to
-the base address.
+three TX bytes, two pointer bytes and one data byte. A locked page refuses the
+data byte. Report this as NACK_DATA with two completed TX bytes and no RX byte, but
+only if the controller proves it. With any other code or count the state stays
+UNKNOWN and the call fails with that code. ACK probes always go to the base address.
 
 Current-address access requires explicit `supportsCurrentAddressRead = true`.
 Then `i2cWriteRead` must also accept a null TX pointer with zero TX length and
@@ -138,8 +138,8 @@ owner messages can still arrive. Automatic IDs survive bind/end and wrap within
 their reserved half after exhausting that range; they are correlation tokens,
 not globally unique identities.
 
-Logical deadlines start at first poll; zero disables the logical deadline.
-A nonzero deadline requires `Config::nowMs`; admission rejects it without that
+Logical deadlines start at first poll, those of `BlockingMemory` with the call.
+Zero disables the logical deadline. A nonzero deadline requires `Config::nowMs`; admission rejects it without that
 hook. Deadlines are checked between callbacks, so an admitted callback can
 overrun the logical deadline by its own bounded timeout. A clockless owner can
 use a zero logical deadline and cancel at its own policy deadline. Pass monotonic
@@ -173,8 +173,11 @@ The next call after such a write depends on the clock:
 
 - With `Config::nowMs`, each call reads the clock itself. It answers BUSY
   (`BusyDetail::WRITE_CYCLE`) only while the write cycle really lasts. After
-  `end()`, `bind()` uses the clock of the new configuration. The `BlockingMemory`
-  methods with a deadline wait for the end instead of answering BUSY.
+  `end()`, `bind()` uses the clock of the new configuration and its `clockStepMs`,
+  which can extend the wait but never shorten it. That clock must count from the
+  same zero point as the times given before, otherwise the wait can end too early
+  or last up to about a minute. The `BlockingMemory` methods
+  with a deadline wait for the end instead of answering BUSY.
 - Without a clock, `bind`, `start*` and `request*` are taken and the first
   transfer waits in `poll()`. Calls that need the chip at once (`begin`, `probe`,
   `recover`, the synchronous reads and current-address reads) answer BUSY until
@@ -260,7 +263,7 @@ static message. `errorName()`/`toString()` give the symbolic name.
 | TIMEOUT | Logical or owner deadline (`timeoutMs`, `timeoutTransfer()`); not a bus timeout. From `BlockingMemory` with `detail` WRITE_CYCLE (10): an earlier write cycle outlasted the deadline, nothing was sent |
 | VERIFY_MISMATCH | Readback differs; `detail` is the request-relative offset. After the permanent lock: the page is still open |
 | UNSUPPORTED | Current-address read without `supportsCurrentAddressRead`; Identification Page, unique ID or lock state on a part that does not have it |
-| ALREADY_SENT | A second permanent lock before the chip showed that the page is open |
+| ALREADY_SENT | A second permanent lock before the chip showed that the page is open. A successful `bind()` also allows a second one, because the new binding can be another chip |
 | I2C_NACK_ADDR, I2C_NACK_DATA, I2C_NACK | Transport NACK_ADDRESS, NACK_DATA, NACK_UNSPECIFIED |
 | I2C_TIMEOUT | Transport TIMEOUT (callback or controller) |
 | I2C_BUS | Transport BUS_ERROR |

@@ -219,7 +219,7 @@ enum class TransferKind : uint8_t {
 };
 /// @brief Lock state of the Identification Page, as far as the chip has shown it.
 enum class IdentificationLock : uint8_t {
-  UNKNOWN = 0, ///< Not read, or the part has no documented way to read it.
+  UNKNOWN = 0, ///< Not read, not proven by the transport, or the part has no documented way to read it.
   UNLOCKED, ///< The chip accepted a data byte for the page.
   LOCKED ///< The chip refused a data byte for the page and still answered reads, as it also does with write protect high.
 };

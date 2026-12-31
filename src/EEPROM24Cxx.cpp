@@ -15,6 +15,7 @@ uint32_t elapsedMs(uint32_t nowMs, uint32_t startMs) {
 }
 bool powerOfTwo(uint32_t n) { return n != 0 && (n & (n - 1)) == 0; }
 void increment(uint32_t& value) { if (value != UINT32_MAX) ++value; }
+bool validClockStep(uint32_t stepMs) { return stepMs != 0 && stepMs <= MAX_CLOCK_STEP_MS; }
 Status busy(BusyDetail d) { return Status::Error(Err::BUSY, "Operation or write cycle pending", static_cast<int32_t>(d)); }
 Status progress() { return Status::Error(Err::IN_PROGRESS, "Transfer in progress"); }
 bool writing(TransferKind k) {
@@ -137,7 +138,11 @@ bool EEPROM24Cxx::terminal() const {
 Status EEPROM24Cxx::idle(const Config& clock, bool canWait) {
   if (active()) return busy(BusyDetail::TRANSFER_ACTIVE);
   if (terminal()) return busy(BusyDetail::RESULT_PENDING);
-  if (_writePending && clock.nowMs) tick(clock.nowMs(clock.timeUser));
+  if (_writePending && clock.nowMs) {
+    // Without a binding nobody has checked this Config yet, and its step sets the wait.
+    if (!validClockStep(clock.clockStepMs)) return Status::Error(Err::INVALID_CONFIG, "Invalid clock step");
+    advance(clock.nowMs(clock.timeUser), clock.clockStepMs);
+  }
   // Without a clock this call cannot see the end of the write cycle, so BUSY
   // could last for ever. Work that waits in poll() is taken instead.
   if (_writePending && (clock.nowMs || !canWait)) return busy(BusyDetail::WRITE_CYCLE);
@@ -158,8 +163,7 @@ Status EEPROM24Cxx::bind(const Config& c) {
       g.bankAddressShift > 2 || g.bankAddressBits + g.bankAddressShift > 3 ||
       g.writeCycleMs == 0 || g.writeCycleMs > 1000 || c.writeCycleMs > 1000 ||
       (c.writeCycleMs != 0 && c.writeCycleMs < g.writeCycleMs) ||
-      c.maxTxBytes <= g.wordAddressBytes || c.maxRxBytes == 0 ||
-      c.clockStepMs == 0 || c.clockStepMs > MAX_CLOCK_STEP_MS)
+      c.maxTxBytes <= g.wordAddressBytes || c.maxRxBytes == 0 || !validClockStep(c.clockStepMs))
     return Status::Error(Err::INVALID_CONFIG, "Invalid transport or memory geometry");
   const uint32_t bankSize = 1UL << (8U * g.wordAddressBytes);
   const uint32_t banks = (g.capacityBytes + bankSize - 1U) / bankSize;
@@ -208,16 +212,17 @@ void EEPROM24Cxx::settleWrite() {
   }
   _pendingLength = 0;
 }
-void EEPROM24Cxx::tick(uint32_t nowMs) {
+void EEPROM24Cxx::tick(uint32_t nowMs) { advance(nowMs, _config.clockStepMs); }
+void EEPROM24Cxx::advance(uint32_t nowMs, uint32_t stepMs) {
   _nowMs = nowMs;
   // Both limits are kept once reached: a 32-bit time can come back into them.
   if (active() && _started && _timeoutMs && elapsedMs(nowMs, _startedAt) >= _timeoutMs) _deadlineExpired = true;
   if (!_writePending) return;
   // Without a clock the end of the write is unknown: the wait starts with the
-  // next time from the owner, not with the time taken before the write.
-  if (!_writeTimed && nowMs != _writeStartedAt) {
+  // next later time from the owner, not with the time taken before the write.
+  if (!_writeTimed && elapsedMs(nowMs, _writeStartedAt) != 0) {
     _writeTimed = true;
-    _writeStartedAt = nowMs;
+    startWriteWait(nowMs, stepMs);
   }
   if (elapsedMs(nowMs, _writeStartedAt) >= _writeWaitMs) _writeElapsed = true;
   // ACK-polling jobs require a successful readiness transaction even after
@@ -636,21 +641,27 @@ Status EEPROM24Cxx::pollTransfer(uint32_t id, uint32_t nowMs, size_t maxTransact
   return poll(nowMs, maxTransactions);
 }
 
+// Rounded up to steps of the clock that gave nowMs, plus one: the first step can
+// be almost over. A later start with a finer clock keeps the longer wait.
+void EEPROM24Cxx::startWriteWait(uint32_t nowMs, uint32_t stepMs) {
+  _writeStartedAt = nowMs;
+  _writeWaitMs = std::max(_writeWaitMs, ((_writeCycleMs + stepMs - 1U) / stepMs + 1U) * stepMs);
+}
 void EEPROM24Cxx::awaitWriteCycle(uint8_t busAddress, uint32_t nowMs) {
   _writePending = true;
   // The page answers at its own address only on some parts, the memory on all.
   _writeAddress = identification(_result.kind) ? _config.i2cAddress : busAddress;
   _ackPolling = _config.i2cProbe != nullptr;
-  // Rounded up to clock steps, plus one: the first step can be almost over.
-  const uint32_t cycle = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
-  _writeWaitMs = ((cycle + _config.clockStepMs - 1U) / _config.clockStepMs + 1U) * _config.clockStepMs;
-  _writeStartedAt = nowMs;
+  _writeCycleMs = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
+  _writeWaitMs = 0;
+  startWriteWait(nowMs, _config.clockStepMs);
   _writeTimed = _config.nowMs != nullptr; // Without a clock nowMs is older than the write.
   _writeElapsed = false;
 }
 // The chip answers the data byte of a page write with ACK if the page is open and
 // with NoAck if it is locked. The repeated START then drops the write. The byte is
 // the one that the page already holds: nothing changes even if a STOP slips in.
+// Only records what the chip showed. poll() ends the job, so its deadline counts.
 void EEPROM24Cxx::checkLock(uint32_t& nowMs) {
   IdentificationLock found = IdentificationLock::LOCKED;
   Status s;
@@ -660,38 +671,34 @@ void EEPROM24Cxx::checkLock(uint32_t& nowMs) {
     _tx[prefix] = _lockByte;
     const TransportResult r = _config.i2cWriteRead(busAddress, _tx, prefix + 1U, _rx, 1, _config.i2cTimeoutMs, _config.i2cUser);
     nowMs = afterCallback(nowMs);
-    if (r.code == TransportCode::NACK_DATA || r.code == TransportCode::NACK_UNSPECIFIED) {
-      _lockStep = 2; // An answer, not a fault. The next read shows that the chip is still there.
+    // An answer only if exactly this byte was refused. A NACK before it says nothing about the page.
+    if (r.code == TransportCode::NACK_DATA && r.completedTxBytes == prefix && r.completedRxBytes == 0) {
+      _lockStep = 2; // The next read shows that the chip is still there.
       return;
     }
     s = transportStatus(r, prefix + 1U, 1);
     track(r, s, nowMs);
     if (!s.ok() && !notStarted(r)) awaitWriteCycle(busAddress, nowMs);
     found = IdentificationLock::UNLOCKED;
-  } else {
-    s = readTransaction(0, 1, false, nowMs);
-    if (s.ok() && _lockStep == 0) {
-      _lockByte = _rx[0];
-      _lockStep = 1;
-      return;
-    }
-  }
-  const bool locking = _result.kind == TransferKind::IDENTIFICATION_LOCK;
-  if (s.ok()) {
+  } else s = readTransaction(0, 1, false, nowMs);
+  if (s.ok() && _lockStep == 0) {
+    _lockByte = _rx[0];
+    _lockStep = 1;
+  } else if (s.ok()) {
     _result.identificationLock = found;
     if (found == IdentificationLock::UNLOCKED) _lockSent = false;
-    if (!locking) _result.bytesCompleted = 1;
-    else if (found == IdentificationLock::LOCKED) {
-      _result.bytesVerified = 1;
-      _result.match = true;
-      _result.writeCommit = WriteCommit::VERIFIED;
-    } else s = Status::Error(Err::VERIFY_MISMATCH, "The chip took the lock command, but the page is still open");
+    if (!_verifyPhase) _result.bytesCompleted = 1;
+    else if (found == IdentificationLock::LOCKED) _result.bytesVerified = 1;
+    else s = Status::Error(Err::VERIFY_MISMATCH, "The chip took the lock command, but the page is still open");
   }
-  if (locking) {
+  if (_verifyPhase) {
     _result.verificationAttempted = true;
     _result.verifyStatus = s;
   }
-  finish(s, s.ok() ? TransferState::SUCCEEDED : TransferState::FAILED);
+  if (!s.ok()) {
+    _result.failedChunkLength = 1;
+    finish(s, TransferState::FAILED);
+  }
 }
 
 Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
@@ -732,12 +739,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       continue;
     }
     const bool locking = _result.kind == TransferKind::IDENTIFICATION_LOCK;
-    if (_result.kind == TransferKind::IDENTIFICATION_LOCK_READ || (locking && _verifyPhase)) {
-      if (calls == maxTransactions) break;
-      checkLock(nowMs);
-      ++calls;
-      continue;
-    }
     size_t offset = _verifyPhase ? _result.bytesVerified : _result.bytesCompleted;
     if (offset == _result.bytesRequested) {
       if (!_verifyPhase && (verifiedWrite(_result.kind) || (locking && identificationPage().lockStatusReadable))) {
@@ -752,6 +753,11 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       break;
     }
     if (calls == maxTransactions) break;
+    if (_result.kind == TransferKind::IDENTIFICATION_LOCK_READ || (locking && _verifyPhase)) {
+      checkLock(nowMs);
+      ++calls;
+      continue;
+    }
     const uint32_t address = _result.address + static_cast<uint32_t>(offset);
     const bool isWrite = writing(_result.kind) && !_verifyPhase;
     size_t n = chunkLength(address, _result.bytesRequested - offset, isWrite);

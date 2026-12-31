@@ -114,6 +114,8 @@ public:
   /// reject rebinding. So does a write cycle, if a clock can tell its end: the
   /// clock of the current binding, after end() the one in @p config. Without a
   /// clock the new binding is taken and its first transfer waits in poll().
+  /// While a write cycle is pending, the clock in @p config must count from the
+  /// same zero point as the times given before.
   /// Success resets passive health and logical state.
   /// Binding selects a layout; it does not identify the chip.
   /// @param config Configuration to copy.
@@ -599,9 +601,16 @@ public:
   /// with a repeated START. The chip acknowledges it only while the page is open.
   /// After a refusal one more read shows that the chip still answers.
   /// Keep the write protect pin low: when it is high, an open page refuses the
-  /// byte too and looks LOCKED. The transport must report the refusal as
-  /// NACK_DATA or NACK_UNSPECIFIED. After any other failure the transfer FAILED,
-  /// the state is UNKNOWN and the driver waits a write cycle.
+  /// byte too and looks LOCKED.
+  ///
+  /// LOCKED needs a transport that proves the refusal of exactly this byte:
+  /// NACK_DATA with two completed TX bytes and no RX byte. After any other failure
+  /// the transfer FAILED with the error of the transport, the state is UNKNOWN and
+  /// the driver waits a write cycle. The I2C drivers of the ESP32 (ESP-IDF 5.5 to
+  /// 6.1 and Arduino) cannot name the refused byte. There a read can prove
+  /// UNLOCKED, but a locked page stays UNKNOWN. The application can find out with
+  /// a real write: write other data to the page, wait for the write cycle and read
+  /// the page. Unchanged content means that it is locked or write protect is high.
   /// @param timeoutMs Logical deadline in ms from the first poll; 0 disables it.
   /// @return Ok when admitted; UNSUPPORTED if the data sheet of the part gives no
   ///         way to read the state; otherwise as startRead().
@@ -613,7 +622,9 @@ public:
   ///
   /// The driver sends the lock command once. If the part can show the lock state,
   /// the driver reads it afterwards: the transfer succeeds with VERIFIED evidence
-  /// and LOCKED, or fails with VERIFY_MISMATCH and UNLOCKED. On other parts it
+  /// and LOCKED, or fails with VERIFY_MISMATCH and UNLOCKED. If the transport
+  /// cannot prove the state (see startReadIdentificationLock()), it fails with the
+  /// error of the transport, ACCEPTED evidence and UNKNOWN. On other parts it
   /// ends with ACCEPTED evidence and state UNKNOWN; there a later write to the
   /// page that the chip refuses is the only sign.
   ///
@@ -667,8 +678,8 @@ public:
   /// At most maxTransactions physical callbacks; no waiting/delays/retries.
   /// The timed tWR wait is rounded up to steps of Config::clockStepMs, plus one
   /// step, and counts from the clock reading after the write. Without a clock
-  /// hook it counts from the next time given to poll() or tick() that differs
-  /// from the time of this poll.
+  /// hook it counts from the next time given to poll() or tick() that is later
+  /// than the time of this poll.
   /// Optional address-only ACK polling may end that conservative wait sooner;
   /// it requires a final readiness ACK and fails on NACK from a probe that
   /// starts at/after the deadline, however late an earlier probe returned.
@@ -796,6 +807,7 @@ private:
   uint8_t _lockStep = 0;
   uint8_t _lockByte = 0;
   uint32_t _writeStartedAt = 0;
+  uint32_t _writeCycleMs = 0;
   uint32_t _writeWaitMs = 0;
   uint8_t _writeAddress = 0;
   size_t _pendingLength = 0;
@@ -820,6 +832,8 @@ private:
   Status uniqueId(uint32_t requestId, uint8_t* data, size_t length, uint32_t timeoutMs);
   Status lockState(uint32_t requestId, uint32_t timeoutMs);
   Status lockForEver(uint32_t requestId, PermanentLock consent, uint32_t timeoutMs);
+  void advance(uint32_t nowMs, uint32_t stepMs);
+  void startWriteWait(uint32_t nowMs, uint32_t stepMs);
   void awaitWriteCycle(uint8_t busAddress, uint32_t nowMs);
   void checkLock(uint32_t& nowMs);
   uint32_t allocateRequestId();

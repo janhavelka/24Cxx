@@ -49,7 +49,8 @@ struct Chip {
   unsigned lockAttempts = 0;                 // Every data byte that went to the lock address.
   Fault writeFault = Fault::NONE;            // For the next write, then NONE.
   int readFaultAfter = -1;                   // Reads that work before one fails with readFault.
-  Code readFault = Code::TIMEOUT;
+  e::TransportResult readFault = e::TransportResult::Error(Code::TIMEOUT);
+  unsigned samples = 0, jumpAt = 0;          // The clock jumps by 1000 ms before the reading with this number.
 
   explicit Chip(const Part& p) : part(p), memory(p.capacity, 0xFF), page(p.page, 0xFF) {
     for (unsigned i = 0; i < 32; ++i) uid.push_back(static_cast<uint8_t>(0xC0 + i));
@@ -76,7 +77,7 @@ struct Chip {
     if (tx == 0) return e::TransportResult::Error(namesNack ? Code::NACK_ADDRESS : Code::NACK_UNSPECIFIED, 0, Commit::NOT_COMMITTED);
     return namesNack ? e::TransportResult::Error(Code::NACK_DATA, 0, Commit::NOT_COMMITTED, tx) : e::TransportResult::Error(Code::NACK_UNSPECIFIED);
   }
-  static uint32_t clock(void* u) { return static_cast<Chip*>(u)->ms; }
+  static uint32_t clock(void* u) { Chip& c = *static_cast<Chip*>(u); if (++c.samples == c.jumpAt) c.ms += 1000; return c.ms; }
   static void wait(uint32_t n, void* u) { static_cast<Chip*>(u)->ms += n; }
   static e::TransportResult probe(uint8_t slave, uint32_t, void* u) {
     Chip& c = *static_cast<Chip*>(u); c.probes.push_back({slave}); c.times.push_back(c.ms);
@@ -97,7 +98,7 @@ struct Chip {
   static e::TransportResult read(uint8_t slave, const uint8_t* tx, size_t n, uint8_t* rx, size_t rxLen, uint32_t, void* u) {
     Chip& c = *static_cast<Chip*>(u); Bytes frame(tx, tx + n); frame.insert(frame.begin(), slave);
     c.reads.push_back(frame); c.readLengths.push_back(rxLen); c.times.push_back(c.ms); c.ms += c.callMs;
-    if (c.readFaultAfter >= 0 && c.readFaultAfter-- == 0) return e::TransportResult::Error(c.readFault);
+    if (c.readFaultAfter >= 0 && c.readFaultAfter-- == 0) return c.readFault;
     if (!c.selected(slave)) return c.nack(0);
     if (n > 2) { // Data bytes before a repeated START: the chip answers them and drops the write.
       if ((slave & 8U) && (tx[0] & 4U)) ++c.lockAttempts;
@@ -264,10 +265,11 @@ static void lockNotTaken(const Part& p) {
   { Rig t(p); CHECK(t.bound && t.d.startLockIdentificationPagePermanently(CONSENT).ok() && t.d.poll(0, 1).inProgress() && t.d.cancel().ok() && t.d.takeResult(t.r).ok());
     t.chip.ms += 10; CHECK(t.d.startLockIdentificationPagePermanently(CONSENT).code == e::Err::ALREADY_SENT); }
   if (!p.showsLock) return;
-  // The chip took the command but shows an open page.
+  // The chip took the command but shows an open page. That is the one byte that failed.
   { Rig t(p); t.chip.ignoresLock = true; CHECK(t.bound && t.lock());
     CHECK(t.r.status.code == e::Err::VERIFY_MISMATCH && t.r.verifyStatus.code == e::Err::VERIFY_MISMATCH && t.r.identificationLock == Lock::UNLOCKED);
     CHECK(t.r.writeCommit == Commit::ACCEPTED && t.r.verificationAttempted && !t.r.match && t.r.bytesVerified == 0 && t.r.state == e::TransferState::FAILED);
+    CHECK(t.r.failedChunkOffset == 0 && t.r.failedChunkLength == 1 && t.r.mismatchOffset == 0);
     t.chip.ignoresLock = false; CHECK(t.lock() && t.r.status.ok() && t.chip.locked); }
   // The chip is gone after the lock: the answer stays open, the lock evidence too.
   { Rig t(p); t.chip.readFaultAfter = 0; CHECK(t.bound && t.lock());
@@ -284,8 +286,7 @@ static void lockStateRead(const Part& p) {
   CHECK(t.chip.readLengths[1] == 1 && t.d.takeResult(t.r).ok() && t.r.identificationLock == Lock::UNLOCKED && t.r.bytesCompleted == 1 && t.r.writeCommit == Commit::NOT_APPLICABLE);
   CHECK(!t.d.settingsSnapshot().writeCyclePending && t.chip.page[0] == 0x5A);
   // Locked: a refusal, then a read that shows the chip.
-  for (const bool named : {true, false}) {
-    t.chip.locked = true; t.chip.namesNack = named; t.chip.reads.clear(); const auto before = t.d.settingsSnapshot();
+  { t.chip.locked = true; t.chip.reads.clear(); const auto before = t.d.settingsSnapshot();
     CHECK(t.finish(t.d.startReadIdentificationLock()) && t.r.status.ok() && t.r.identificationLock == Lock::LOCKED && t.r.bytesCompleted == 1);
     CHECK(t.chip.reads.size() == 3 && t.chip.reads[2] == Bytes({slave, 0, 0})); const auto after = t.d.settingsSnapshot();
     CHECK(after.totalFailures == before.totalFailures && after.totalSuccess == before.totalSuccess + 2 && !after.writeCyclePending);
@@ -294,15 +295,78 @@ static void lockStateRead(const Part& p) {
   for (const int step : {0, 1, 2}) {
     t.chip.readFaultAfter = step; CHECK(t.finish(t.d.startReadIdentificationLock()) && t.r.status.code == e::Err::I2C_TIMEOUT);
     CHECK(t.r.identificationLock == Lock::UNKNOWN && t.r.bytesCompleted == 0 && t.r.state == e::TransferState::FAILED);
+    CHECK(t.r.failedChunkOffset == 0 && t.r.failedChunkLength == 1);
     CHECK(t.d.settingsSnapshot().writeCyclePending == (step == 1)); t.chip.ms += 10; // A STOP can have ended step 1.
   }
-  t.chip.readFault = Code::NOT_STARTED; t.chip.readFaultAfter = 1; // Refused before the bus: nothing to wait for.
+  t.chip.readFault = e::TransportResult::Error(Code::NOT_STARTED); t.chip.readFaultAfter = 1; // Refused before the bus: nothing to wait for.
   CHECK(t.finish(t.d.startReadIdentificationLock()) && !t.r.status.ok() && t.r.identificationLock == Lock::UNKNOWN && !t.d.settingsSnapshot().writeCyclePending);
   t.chip.locked = false; t.chip.stopSlipsIn = true; const Bytes before = t.chip.page;
   CHECK(t.finish(t.d.startReadIdentificationLock()) && t.r.status.code == e::Err::I2C_BUS && t.r.identificationLock == Lock::UNKNOWN && t.chip.page == before);
   uint8_t byte = 0; const uint32_t failedAt = t.chip.times.back();
   t.chip.stopSlipsIn = false; while (t.d.settingsSnapshot().writeCyclePending) t.d.tick(++t.chip.ms);
   CHECK(t.chip.ms >= failedAt + p.writeMs && t.finish(t.d.startRead(0, &byte, 1)) && t.r.status.ok());
+}
+// Only a proven refusal of exactly the data byte shows a lock. Everything else looks the
+// same with an open and with a locked page, so the driver must not name a state.
+static void lockProof(const Part& p) {
+  if (!p.showsLock) return;
+  constexpr auto OPEN_END = Commit::INDETERMINATE;
+  const struct { e::TransportResult answer; e::Err err; } unproven[] = {
+      {e::TransportResult::Error(Code::NACK_DATA, 7, OPEN_END, 0), e::Err::I2C_NACK_DATA},
+      {e::TransportResult::Error(Code::NACK_DATA, 7, OPEN_END, 1), e::Err::I2C_NACK_DATA}, // The low pointer byte.
+      {e::TransportResult::Error(Code::NACK_DATA, 7, OPEN_END, 3), e::Err::I2C_NACK_DATA},
+      {e::TransportResult::Error(Code::NACK_DATA, 7, OPEN_END, 2, 1), e::Err::I2C_NACK_DATA},
+      {e::TransportResult::Error(Code::NACK_UNSPECIFIED, 7), e::Err::I2C_NACK}, // All that an ESP32 can tell.
+      {e::TransportResult::Error(Code::NACK_UNSPECIFIED, 7, OPEN_END, 2), e::Err::I2C_NACK},
+      {e::TransportResult::Error(Code::NACK_UNSPECIFIED, 7, OPEN_END, 3), e::Err::I2C_NACK},
+      {e::TransportResult::Error(Code::NACK_ADDRESS, 7), e::Err::I2C_NACK_ADDR},
+      {e::TransportResult::Error(Code::BUS_ERROR, 7, OPEN_END, 2), e::Err::I2C_BUS}, // Perhaps a STOP.
+      {e::TransportResult::Error(Code::IO_ERROR, 7, OPEN_END, 2), e::Err::I2C_ERROR}};
+  for (const auto& u : unproven) for (const bool open : {true, false}) {
+    { Rig t(p); t.chip.locked = !open; t.chip.readFault = u.answer; t.chip.readFaultAfter = 1; CHECK(t.bound);
+      CHECK(t.finish(t.d.startReadIdentificationLock()) && t.r.status.code == u.err && t.r.status.detail == 7 && t.r.state == e::TransferState::FAILED);
+      CHECK(t.r.identificationLock == Lock::UNKNOWN && t.r.bytesCompleted == 0 && t.r.failedChunkOffset == 0 && t.r.failedChunkLength == 1);
+      CHECK(t.chip.reads.size() == 2 && t.d.settingsSnapshot().writeCyclePending && !t.r.verificationAttempted); }
+    { Rig t(p); t.chip.ignoresLock = open; t.chip.readFault = u.answer; t.chip.readFaultAfter = 1; CHECK(t.bound && t.lock() && t.chip.locked == !open);
+      CHECK(t.r.status.code == u.err && t.r.status.detail == 7 && t.r.verificationAttempted && t.r.verifyStatus.code == u.err && t.r.verifyStatus.detail == 7);
+      CHECK(t.r.identificationLock == Lock::UNKNOWN && t.r.writeCommit == Commit::ACCEPTED && t.r.writeStatus.ok() && t.r.bytesAccepted == 1);
+      CHECK(t.r.bytesVerified == 0 && !t.r.match && t.r.failedChunkOffset == 0 && t.r.failedChunkLength == 1 && t.d.settingsSnapshot().writeCyclePending);
+      CHECK(t.d.startLockIdentificationPagePermanently(CONSENT).code == e::Err::ALREADY_SENT && t.chip.lockAttempts == 1); }
+  }
+  // Cancelled between the steps: the last answer of the chip stays, and no byte failed.
+  for (const size_t reads : {size_t{1}, size_t{2}}) {
+    Rig t(p); CHECK(t.bound && t.d.startLockIdentificationPagePermanently(CONSENT).ok());
+    for (; t.chip.reads.size() < reads; ++t.chip.ms) CHECK(t.d.poll(t.chip.ms, 1).inProgress());
+    CHECK(t.d.cancel().ok() && t.d.takeResult(t.r).ok() && t.r.verificationAttempted && t.r.verifyStatus.ok() && t.r.identificationLock == Lock::UNKNOWN);
+    CHECK(t.r.failedChunkLength == 0 && t.r.bytesVerified == 0 && t.r.writeCommit == Commit::ACCEPTED && !t.d.settingsSnapshot().writeCyclePending);
+  }
+}
+// The last answer counts only before the deadline, but what the chip showed stays in the result.
+static void lockDeadline(const Part& p) {
+  if (!p.showsLock) return;
+  for (const bool lock : {false, true}) for (const bool locked : {false, true}) {
+    if (lock && !locked) continue;
+    const auto start = [&](Rig& t, uint32_t limit) {
+      t.chip.locked = locked && !lock; t.chip.callMs = 1;
+      return lock ? t.d.startLockIdentificationPagePermanently(CONSENT, limit) : t.d.startReadIdentificationLock(limit);
+    };
+    Rig all(p); CHECK(all.finish(start(all, 0)) && all.r.status.ok()); const uint32_t end = all.chip.times.back() + 1; const size_t frames = all.chip.frames();
+    const Lock state = locked ? Lock::LOCKED : Lock::UNLOCKED;
+    { Rig t(p); CHECK(t.finish(start(t, end + 1)) && t.r.status.ok() && t.r.identificationLock == state && t.r.match == lock); }
+    { Rig t(p); CHECK(t.finish(start(t, end)) && t.r.status.code == e::Err::TIMEOUT && t.r.state == e::TransferState::TIMED_OUT && t.chip.frames() == frames);
+      CHECK(t.r.identificationLock == state && !t.r.match && t.r.bytesVerified == (lock ? 1U : 0U) && t.r.bytesCompleted == 1);
+      if (lock) CHECK(t.r.verificationAttempted && t.r.verifyStatus.ok() && t.r.writeCommit == Commit::ACCEPTED); }
+    { Rig t(p); CHECK(t.finish(start(t, end - 1)) && t.r.status.code == e::Err::TIMEOUT && t.r.identificationLock == Lock::UNKNOWN && t.chip.frames() == frames - 1); }
+    { Rig t(p); t.chip.readFaultAfter = locked ? 2 : 1; // A fault at the deadline keeps its own code.
+      CHECK(t.finish(start(t, end)) && t.r.status.code == e::Err::I2C_TIMEOUT && t.r.identificationLock == Lock::UNKNOWN); }
+    for (const uint32_t limit : {locked ? 5U : 3U, locked ? 6U : 4U}) { // Blocking: 1 ms for each read and 1 ms between them.
+      if (lock) continue;
+      Rig t(p); t.chip.locked = locked; t.chip.callMs = 1; e::BlockingMemory b(t.d, Chip::wait, &t.chip); Lock out = Lock::UNKNOWN;
+      const bool inTime = limit == (locked ? 6U : 4U);
+      CHECK(b.readIdentificationLock(out, limit).code == (inTime ? e::Err::OK : e::Err::TIMEOUT) && out == (inTime ? state : Lock::UNKNOWN));
+      CHECK(b.lastResult().identificationLock == state);
+    }
+  }
 }
 static void chipBusy(const Part& p) {
   const uint8_t memory = static_cast<uint8_t>(0x50 + p.straps); uint8_t byte = 1;
@@ -331,6 +395,14 @@ static void uniqueId(const Part& p) {
   CHECK(t.chip.reads.size() == 1 && t.chip.reads[0] == Bytes({t.chip.pageAddress(), 0x04, 0x00}) && t.chip.readLengths[0] == 32);
   e::Config c = t.chip.config(); c.maxRxBytes = 32; CHECK(t.d.bind(c).ok() && t.d.startReadUniqueId(id, 8).ok() && t.d.cancel().ok() && t.d.takeResult(t.r).ok());
   c.maxRxBytes = 31; CHECK(t.d.bind(c).ok() && t.d.startReadUniqueId(id, 8).code == e::Err::INVALID_CONFIG);
+  // Blocking: the 8 bytes of the caller change only with success, not with bytes that came too late.
+  const Bytes untouched(8, 0xAA);
+  for (const uint32_t callMs : {1U, 2U}) for (const uint32_t limit : {1U, 2U, 3U}) {
+    Rig k(p); e::BlockingMemory b(k.d, Chip::wait, &k.chip); uint8_t own[8]; std::memset(own, 0xAA, 8); k.chip.callMs = callMs;
+    CHECK(b.readUniqueId(own, limit).code == (callMs < limit ? e::Err::OK : e::Err::TIMEOUT) && b.lastResult().bytesCompleted == 8);
+    CHECK(std::memcmp(own, callMs < limit ? k.chip.uid.data() : untouched.data(), 8) == 0);
+    std::memset(own, 0xAA, 8); k.chip.readFaultAfter = 0; CHECK(b.readUniqueId(own, 9).code == e::Err::I2C_TIMEOUT && std::memcmp(own, untouched.data(), 8) == 0);
+  }
 }
 // The page shares the address counter of the memory.
 static void currentAddressIsLost(const Part& p) {
@@ -395,10 +467,24 @@ static void blockingInWriteCycle(const Part& p) {
   }
   CHECK(t.chip.lockAttempts == 1 && b.lastResult().bytesAccepted == 1 && b.lockIdentificationPagePermanently(CONSENT).code == e::Err::ALREADY_SENT);
 }
+// The clock can move between the call and its first bus access. The permanent command must not go out late.
+static void lateLock(const Part& p) {
+  for (const bool inWriteCycle : {false, true}) for (unsigned jumpAt = 1; jumpAt <= 6; ++jumpAt) {
+    Rig t(p); e::BlockingMemory b(t.d, Chip::wait, &t.chip); const uint8_t byte = 1; CHECK(t.bound);
+    if (inWriteCycle) CHECK(b.writeIdentificationPage(0, &byte, 1, 1).code == e::Err::TIMEOUT && t.d.settingsSnapshot().writeCyclePending);
+    const size_t frames = t.chip.frames(); t.chip.samples = 0; t.chip.jumpAt = jumpAt;
+    const e::Status s = b.lockIdentificationPagePermanently(CONSENT, 900); const bool inTime = t.chip.locked;
+    // Reading 1 is the start of the call. Without an earlier write, reading 3 is the first poll.
+    CHECK(inTime == (jumpAt == 1 || (!inWriteCycle && jumpAt > 3)) && t.chip.lockAttempts == (inTime ? 1U : 0U));
+    if (jumpAt == 1) { CHECK(s.ok()); continue; }
+    CHECK(s.code == e::Err::TIMEOUT && t.chip.frames() == frames + (inTime ? 1U : 0U) && !t.d.settingsSnapshot().resultPending);
+    if (!inTime) { t.chip.jumpAt = 0; CHECK(b.lockIdentificationPagePermanently(CONSENT).ok() && t.chip.locked && t.chip.lockAttempts == 1); }
+  }
+}
 int main() {
   for (const Part& p : parts) {
     pageWriteAndRead(p); pageEnd(p); ownerRequests(p); lockOnce(p); onlyTheLockCallLocks(p); lostAnswer(p); lockNotTaken(p);
-    lockStateRead(p); chipBusy(p); uniqueId(p); currentAddressIsLost(p); blocking(p); blockingInWriteCycle(p);
+    lockStateRead(p); lockProof(p); lockDeadline(p); lateLock(p); chipBusy(p); uniqueId(p); currentAddressIsLost(p); blocking(p); blockingInWriteCycle(p);
   }
   partsWithoutPage();
   if (failures == 0) std::printf("[PASS] Identification Page\n");
