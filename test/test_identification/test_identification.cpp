@@ -125,10 +125,15 @@ struct Rig {
   explicit Rig(const Part& p, bool polling = false) : chip(p) { chip.polling = polling; bound = d.bind(chip.config()).ok(); }
   bool bound = false;
   // Runs an admitted transfer, one bus access per poll and one millisecond between them.
+  // True only with the result of this transfer: r can still hold an older one.
   bool finish(const e::Status& admitted) {
     if (!admitted.ok()) return false;
-    for (unsigned i = 0; i < 1000 && !d.takeResult(r).ok(); ++i) { d.poll(chip.ms, 1); ++chip.ms; }
-    return r.state != e::TransferState::IDLE;
+    const uint32_t id = d.transferSnapshot().requestId;
+    for (unsigned i = 0; i < 1000; ++i) {
+      d.poll(chip.ms, 1); ++chip.ms;
+      if (d.takeTransferResult(id, r).ok()) return true;
+    }
+    return false;
   }
   bool lock() { return finish(d.startLockIdentificationPagePermanently(CONSENT)); }
 };
@@ -136,6 +141,17 @@ static Bytes pattern(size_t n, unsigned seed) {
   Bytes b; for (size_t i = 0; i < n; ++i) b.push_back(static_cast<uint8_t>(seed + i * 7U)); return b;
 }
 
+// The helper itself: a transfer that does not end must not pass with the result before it.
+static void rigNeedsItsOwnResult(const Part& p) {
+  const uint8_t four[4] = {1, 2, 3, 4};
+  struct Case { uint32_t cycle; bool ends; }; // The wait is one step longer, and the 1000 polls see 0 to 999 ms.
+  for (const Case x : {Case{0, true}, Case{998, true}, Case{999, false}, Case{1000, false}}) {
+    Rig t(p); e::Config c = t.chip.config(); c.writeCycleMs = x.cycle; CHECK(t.d.bind(c).ok());
+    CHECK(t.finish(t.d.startWriteIdentificationPage(p.page, nullptr, 0)) && t.r.status.ok()); const uint32_t before = t.r.requestId; t.chip.ms = 0;
+    CHECK(t.finish(t.d.startWriteIdentificationPage(p.page - 4, four, 4)) == x.ends && t.d.isTransferBusy() == !x.ends && t.chip.writes.size() == 1);
+    CHECK(x.ends ? t.r.status.ok() && t.r.requestId != before && t.r.bytesCompleted == 4 : t.r.requestId == before);
+  }
+}
 static void pageWriteAndRead(const Part& p) {
   Rig t(p); const Bytes data = pattern(p.page, 3); Bytes back(p.page); CHECK(t.bound);
   CHECK(t.d.identificationPage().pageBytes == p.page);
@@ -168,7 +184,7 @@ static void pageEnd(const Part& p) {
   }
   CHECK(t.d.startWriteIdentificationPage(0, nullptr, 1).code == e::Err::INVALID_PARAM && t.d.startReadIdentificationPage(0, nullptr, 1).code == e::Err::INVALID_PARAM);
   CHECK(t.finish(t.d.startWriteIdentificationPage(p.page, nullptr, 0)) && t.r.status.ok() && t.chip.frames() == frames);
-  CHECK(t.finish(t.d.startWriteIdentificationPage(p.page - 4, four, 4)) && t.r.status.ok());
+  CHECK(t.finish(t.d.startWriteIdentificationPage(p.page - 4, four, 4)) && t.r.status.ok() && t.r.bytesCompleted == 4);
 }
 static void ownerRequests(const Part& p) {
   Rig t(p); uint8_t b[8] = {1, 2, 3, 4, 5, 6, 7, 8}; CHECK(t.bound);
@@ -483,7 +499,7 @@ static void lateLock(const Part& p) {
 }
 int main() {
   for (const Part& p : parts) {
-    pageWriteAndRead(p); pageEnd(p); ownerRequests(p); lockOnce(p); onlyTheLockCallLocks(p); lostAnswer(p); lockNotTaken(p);
+    rigNeedsItsOwnResult(p); pageWriteAndRead(p); pageEnd(p); ownerRequests(p); lockOnce(p); onlyTheLockCallLocks(p); lostAnswer(p); lockNotTaken(p);
     lockStateRead(p); lockProof(p); lockDeadline(p); lateLock(p); chipBusy(p); uniqueId(p); currentAddressIsLost(p); blocking(p); blockingInWriteCycle(p);
   }
   partsWithoutPage();
