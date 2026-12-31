@@ -190,16 +190,144 @@ static void clocklessWaitStartsAfterWrite() {
     Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.nowMs = nullptr; c.i2cTimeoutMs = 1; b.callbackAdvance = 10;
     CHECK(d.bind(c).ok()); CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(0, 50).inProgress());
     CHECK(b.ms == 10 && b.writes == 1); b.callbackAdvance = 0;
-    if (ended) { CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok()); d.end(); }
+    if (ended) { // Without a clock the next work is taken and waits: BUSY could last for ever.
+      CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok()); d.end(); CHECK(d.bind(c).ok()); CHECK(d.startWrite(8, &byte, 1).ok());
+    }
     d.tick(0); // The same reading again says nothing about the time after the write.
     for (uint32_t t = 10; t < 16; ++t) {
       d.tick(t); CHECK(d.settingsSnapshot().writeCyclePending && d.transferSnapshot().bytesCompleted == 0);
-      CHECK(d.poll(t, 0).is(ended ? e::Err::NO_RESULT : e::Err::IN_PROGRESS));
-      if (ended) CHECK(d.bind(c).is(e::Err::BUSY));
+      CHECK(d.poll(t, 50).inProgress() && b.calls == 1);
     }
     b.ms = 16; CHECK(b.ready()); d.tick(16); CHECK(!d.settingsSnapshot().writeCyclePending && b.calls == 1);
-    if (ended) CHECK(d.bind(c).ok());
+    if (ended) { CHECK(d.poll(16).inProgress() && b.writes == 2 && b.memory[8] == byte); }
     else { CHECK(d.poll(16).ok()); CHECK(d.takeResult(r).ok() && r.bytesCompleted == 1); }
+  }
+}
+static void pendingWriteCycleWithoutClock() {
+  uint8_t byte = 0x5A, out = 0xCC; e::TransferResult r;
+  Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.nowMs = nullptr; c.i2cProbe = Bus::probe; c.supportsCurrentAddressRead = true;
+  CHECK(d.bind(c).ok()); CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(100).inProgress());
+  CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok()); const auto calls = b.calls;
+  // These calls need the chip now. They stay BUSY until tick() or poll() brings a time.
+  auto other = c; other.i2cAddress = 0x51;
+  for (const e::Status s : {d.readByte(0, out), d.probe(), d.recover(), d.begin(other), d.startCurrentRead(&out, 1)})
+    CHECK(s.is(e::Err::BUSY) && s.detail == static_cast<int32_t>(e::BusyDetail::WRITE_CYCLE));
+  CHECK(out == 0xCC && d.getConfig().i2cAddress == 0x50 && b.calls == calls);
+  CHECK(d.startRead(0, &out, 1).ok()); // Taken, and it does not probe for the end of earlier work.
+  for (const uint32_t t : {100U, 103U, 105U, 108U}) CHECK(d.poll(t, 50).inProgress() && b.calls == calls);
+  CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok());
+  CHECK(r.bytesCompleted == 0 && r.failedChunkLength == 0 && r.writeCommit == e::WriteCommit::NOT_APPLICABLE);
+  CHECK(d.startRead(0, &out, 1).ok()); b.busy = false;
+  CHECK(d.poll(109).ok() && b.calls == calls + 1 && out == byte); CHECK(d.takeResult(r).ok() && r.bytesCompleted == 1);
+}
+static void pendingWriteCycleWithClock() {
+  uint8_t byte = 0x5A, out = 0; e::TransferResult r; Bus b; e::EEPROM24Cxx d; auto c = b.config();
+  const auto isBusy = [](const e::Status& s) { return s.is(e::Err::BUSY) && s.detail == static_cast<int32_t>(e::BusyDetail::WRITE_CYCLE); };
+  const auto cancelledWrite = [&]() {
+    return d.startWrite(0, &byte, 1).ok() && d.poll(b.ms).inProgress() && d.cancel().ok() && d.takeResult(r).ok();
+  };
+  CHECK(d.bind(c).ok()); CHECK(cancelledWrite()); auto calls = b.calls;
+  b.ms = 5; CHECK(isBusy(d.startRead(0, &out, 1)) && isBusy(d.readByte(0, out)) && isBusy(d.bind(c)) && isBusy(d.begin(c)));
+  CHECK(b.calls == calls && d.settingsSnapshot().writeCyclePending);
+  b.ms = 6; CHECK(d.startRead(0, &out, 1).ok()); CHECK(b.calls == calls); // Nobody called tick().
+  CHECK(d.poll(6).ok() && out == byte); CHECK(d.takeResult(r).ok());
+  CHECK(cancelledWrite()); b.ms = 12; CHECK(d.readByte(0, out).ok());
+  CHECK(cancelledWrite()); d.end(); b.ms = 17; CHECK(isBusy(d.bind(c)) && !d.isBound()); b.ms = 18; CHECK(d.bind(c).ok());
+  CHECK(cancelledWrite()); b.ms = 24; CHECK(d.begin(c).ok());
+  // Running work and an unread result come first in the answer.
+  CHECK(d.startRead(0, &out, 1).ok()); calls = b.calls; CHECK(d.bind(c).detail == static_cast<int32_t>(e::BusyDetail::TRANSFER_ACTIVE));
+  CHECK(d.cancel().ok()); CHECK(d.bind(c).detail == static_cast<int32_t>(e::BusyDetail::RESULT_PENDING) && b.calls == calls);
+}
+static void clockSteps() {
+  const uint8_t byte = 0; Bus b; e::EEPROM24Cxx d; auto c = b.config();
+  CHECK(c.clockStepMs == 1); c.clockStepMs = 0; CHECK(d.bind(c).is(e::Err::INVALID_CONFIG));
+  c.clockStepMs = 1001; CHECK(d.bind(c).is(e::Err::INVALID_CONFIG)); CHECK(b.calls == 0);
+  struct Case { uint32_t step, cycle, wait; };
+  for (const Case x : {Case{1, 5, 6}, Case{1, 14, 15}, Case{10, 5, 20}, Case{10, 10, 20}, Case{10, 11, 30}, Case{16, 5, 32}, Case{1000, 1000, 2000}}) {
+    Bus m; e::EEPROM24Cxx e; auto k = m.config(); k.clockStepMs = x.step; k.writeCycleMs = x.cycle; m.ms = 1000;
+    CHECK(e.bind(k).ok()); CHECK(e.startWrite(0, &byte, 1).ok()); CHECK(e.poll(1000).inProgress());
+    CHECK(e.settingsSnapshot().writeReadyAtMs == 1000 + x.wait);
+    m.ms = 999 + x.wait; CHECK(e.poll(m.ms).inProgress()); ++m.ms; CHECK(e.poll(m.ms).ok());
+  }
+}
+static void chipRestart() {
+  uint8_t byte = 1; e::TransferResult r; Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.supportsCurrentAddressRead = true;
+  CHECK(d.invalidateDeviceState().ok()); CHECK(d.bind(c).ok()); CHECK(d.readByte(3, byte).ok() && d.currentAddressKnown());
+  CHECK(d.startCurrentRead(&byte, 1).ok()); const auto calls = b.calls;
+  CHECK(d.invalidateDeviceState().detail == static_cast<int32_t>(e::BusyDetail::TRANSFER_ACTIVE) && d.currentAddressKnown());
+  CHECK(d.cancel().ok()); CHECK(d.invalidateDeviceState().ok()); CHECK(!d.currentAddressKnown() && b.calls == calls);
+  CHECK(d.takeResult(r).ok() && r.state == e::TransferState::CANCELLED);
+  CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(0).inProgress()); CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok());
+  CHECK(d.invalidateDeviceState().ok()); CHECK(d.settingsSnapshot().writeCyclePending); // The wait stays.
+  b.ms = 5; CHECK(d.startRead(0, &byte, 1).is(e::Err::BUSY)); b.ms = 6; CHECK(d.startRead(0, &byte, 1).ok());
+  CHECK(d.poll(6).ok()); CHECK(d.currentAddressKnown()); // The write's pointer did not come back before the read.
+}
+static void refusedBeforeTraffic() {
+  uint8_t byte = 1; e::TransferResult r; Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.offlineThreshold = 3; c.i2cProbe = Bus::probe;
+  CHECK(d.bind(c).ok()); CHECK(d.readByte(3, byte).ok()); b.failAll = true;
+  b.failure = e::TransportResult::Error(e::TransportCode::TIMEOUT); CHECK(d.recover().is(e::Err::I2C_TIMEOUT)); CHECK(!d.recover().ok());
+  b.failAll = false; CHECK(d.consecutiveFailures() == 2); b.failAll = true;
+  b.failure = e::TransportResult::Error(e::TransportCode::NOT_STARTED, 9);
+  const auto before = d.settingsSnapshot(); b.ms = 50;
+  auto s = d.recover(); CHECK(s.is(e::Err::I2C_ERROR) && s.detail == 9); CHECK(d.readByte(0, byte).is(e::Err::I2C_ERROR));
+  CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(50).is(e::Err::I2C_ERROR)); CHECK(d.takeResult(r).ok());
+  CHECK(r.writeCommit == e::WriteCommit::NOT_COMMITTED && r.bytesAccepted == 0 && r.failedChunkLength == 1);
+  auto after = d.settingsSnapshot(); CHECK(!after.writeCyclePending && after.state == e::DriverState::DEGRADED);
+  CHECK(after.consecutiveFailures == 2 && after.totalFailures == before.totalFailures && after.lastErrorMs == before.lastErrorMs);
+  CHECK(after.totalSuccess == before.totalSuccess && after.lastError.is(e::Err::I2C_TIMEOUT));
+  // The chip's pointer did not move either, but a claim with completed bytes is not believed.
+  b.failAll = false; CHECK(d.readByte(3, byte).ok()); b.failAll = true; CHECK(!d.readByte(9, byte).ok()); CHECK(!d.probe().ok());
+  CHECK(d.currentAddressKnown() && d.currentAddress() == 4);
+  b.failure = e::TransportResult::Error(e::TransportCode::NOT_STARTED, 0, e::WriteCommit::NOT_COMMITTED, 1);
+  CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(50).is(e::Err::I2C_ERROR)); CHECK(d.takeResult(r).ok());
+  CHECK(r.writeCommit == e::WriteCommit::INDETERMINATE && d.settingsSnapshot().writeCyclePending && d.consecutiveFailures() == 1);
+  b.failure = e::TransportResult::Error(e::TransportCode::NOT_STARTED, 0, e::WriteCommit::NOT_COMMITTED, 0, 1);
+  b.ms = 100; b.busy = false; CHECK(!d.readByte(0, byte).ok()); CHECK(d.consecutiveFailures() == 2 && !d.currentAddressKnown());
+  CHECK(std::strcmp(e::toString(e::TransportCode::NOT_STARTED), "NOT_STARTED") == 0);
+}
+static void refusedCallsChangeNothing() {
+  Bus b; e::EEPROM24Cxx d; uint8_t out[4] = {0xA5, 0xA5, 0xA5, 0xA5}; const uint8_t in[4] = {}; e::TransferResult r; r.address = 0xA5;
+  const auto same = [&](e::Err expected, const auto& call) {
+    std::vector<uint8_t> before(sizeof(d)); std::memcpy(before.data(), &d, sizeof(d)); const auto calls = b.calls;
+    const e::Status s = call();
+    return s.is(expected) && b.calls == calls && std::memcmp(before.data(), &d, sizeof(d)) == 0 && r.address == 0xA5 &&
+        std::all_of(out, out + 4, [](uint8_t x) { return x == 0xA5; });
+  };
+  const auto refusedByOwner = [&](e::Err expected) {
+    return same(expected, [&] { return d.startRead(0, out, 1); }) && same(expected, [&] { return d.startWrite(0, in, 1); }) &&
+        same(expected, [&] { return d.startFill(0, 1, 1); }) && same(expected, [&] { return d.startVerify(0, in, 1); }) &&
+        same(expected, [&] { return d.startUpdate(0, in, 1); }) && same(expected, [&] { return d.startCurrentRead(out, 1); }) &&
+        same(expected, [&] { return d.requestRead(1, 0, out, 1); }) && same(expected, [&] { return d.read(0, out, 1); }) &&
+        same(expected, [&] { return d.readOnce(0, out, 1); }) && same(expected, [&] { return d.readByte(0, out[0]); }) &&
+        same(expected, [&] { return d.readCurrentAddress(out, 1); }) && same(expected, [&] { return d.probe(); }) &&
+        same(expected, [&] { return d.recover(); });
+  };
+  CHECK(refusedByOwner(e::Err::NOT_INITIALIZED));
+  auto c = b.config(); c.maxRxBytes = 2; CHECK(d.bind(c).ok());
+  auto bad = c; bad.i2cWriteRead = nullptr; CHECK(same(e::Err::INVALID_CONFIG, [&] { return d.bind(bad); }));
+  CHECK(same(e::Err::INVALID_CONFIG, [&] { return d.begin(bad); }));
+  CHECK(same(e::Err::INVALID_PARAM, [&] { return d.startRead(0, nullptr, 1); }) && same(e::Err::INVALID_PARAM, [&] { return d.startWrite(0, nullptr, 1); }));
+  CHECK(same(e::Err::INVALID_PARAM, [&] { return d.startRead(0, out, 1, 0x80000000UL); }));
+  CHECK(same(e::Err::INVALID_PARAM, [&] { return d.requestRead(0, 0, out, 1); }) && same(e::Err::INVALID_PARAM, [&] { return d.readOnce(0, out, 3); }));
+  CHECK(same(e::Err::ADDRESS_OUT_OF_RANGE, [&] { return d.startRead(255, out, 2); }) && same(e::Err::ADDRESS_OUT_OF_RANGE, [&] { return d.read(256, out, 1); }));
+  CHECK(same(e::Err::UNSUPPORTED, [&] { return d.startCurrentRead(out, 1); }) && same(e::Err::NO_RESULT, [&] { return d.cancel(); }));
+  CHECK(same(e::Err::NO_RESULT, [&] { return d.takeResult(r); }) && same(e::Err::NO_RESULT, [&] { return d.timeoutTransfer(1); }));
+  CHECK(d.requestWrite(7, 0, in, 4).ok()); CHECK(d.poll(0).inProgress());
+  const auto wrongId = [&] {
+    return same(e::Err::BUSY, [&] { return d.pollTransfer(8, 99, 9); }) && same(e::Err::BUSY, [&] { return d.cancelTransfer(8); }) &&
+        same(e::Err::BUSY, [&] { return d.timeoutTransfer(8); }) && same(e::Err::BUSY, [&] { return d.takeTransferResult(8, r); });
+  };
+  CHECK(wrongId()); CHECK(refusedByOwner(e::Err::BUSY)); CHECK(same(e::Err::BUSY, [&] { return d.bind(c); }));
+  CHECK(same(e::Err::BUSY, [&] { return d.invalidateDeviceState(); }) && same(e::Err::NO_RESULT, [&] { return d.takeResult(r); }));
+  CHECK(d.cancel().ok()); CHECK(wrongId()); CHECK(refusedByOwner(e::Err::BUSY)); CHECK(same(e::Err::BUSY, [&] { return d.begin(c); }));
+  CHECK(same(e::Err::BUSY, [&] { return d.cancel(); })); e::TransferResult taken; CHECK(d.takeResult(taken).ok());
+  CHECK(refusedByOwner(e::Err::BUSY)); // The write cycle, seen at the same clock reading.
+}
+static void transfersPerPoll() {
+  uint8_t out[300]; e::TransferResult r;
+  for (const unsigned budget : {0U, 1U, 2U, 255U}) {
+    Bus b; e::EEPROM24Cxx d; auto c = b.config(e::DeviceVariant::C04); c.maxRxBytes = 1; CHECK(d.bind(c).ok());
+    CHECK(d.startRead(0, out, sizeof(out)).ok()); CHECK(d.poll(0, budget).inProgress()); CHECK(b.calls == budget);
   }
 }
 static void expiredWaitStaysExpired() {
@@ -773,6 +901,10 @@ int main() {
     {"cancellation deadlines rollover", cancellationDeadlineAndRollover}, {"ACK faults and buffer limits", ackFaultsAndBufferLimits},
     {"ACK answer returned after the write time", ackAnswerReturnedAfterWriteTime},
     {"clockless wait starts after the write", clocklessWaitStartsAfterWrite},
+    {"pending write cycle without a clock", pendingWriteCycleWithoutClock},
+    {"pending write cycle with a clock", pendingWriteCycleWithClock}, {"clock steps", clockSteps},
+    {"chip restart", chipRestart}, {"refused before traffic", refusedBeforeTraffic},
+    {"refused calls change nothing", refusedCallsChangeNothing}, {"transfers per poll", transfersPerPoll},
     {"an expired wait stays expired", expiredWaitStaysExpired},
     {"an expired deadline stays expired", expiredDeadlineStaysExpired},
     {"address NACK with pointer bytes", addressNackWithPointerBytes},

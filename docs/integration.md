@@ -27,12 +27,14 @@ remain valid until `end()` or a successful replacement `bind()`.
 | `writeCycleMs` | 0 | 0 uses the preset tWR; otherwise at least the preset tWR and at most 1000 ms |
 | `offlineThreshold` | 0 | Consecutive tracked failures that report OFFLINE; 0 disables OFFLINE |
 | `supportsCurrentAddressRead` | `false` | Opt in only if `i2cWriteRead` implements pure reads |
+| `clockStepMs` | 1 | Step of the clock behind `nowMs`, `tick` and `poll`, 1..1000 ms. A clock made of 10 ms scheduler ticks needs 10 |
 
 Whatever the limits, one write chunk carries at most 128 data bytes
 (`cmd::MAX_WRITE_DATA_BYTES`) and one read chunk at most 128 bytes
 (`cmd::MAX_READ_CHUNK`). An invalid configuration returns INVALID_CONFIG and
-leaves any existing binding unchanged. `bind()` returns BUSY while a transfer,
-an unconsumed result or a physical write cycle is pending.
+leaves any existing binding unchanged. `bind()` returns BUSY while a transfer or
+an unconsumed result is pending, and while the clock shows that a physical write
+cycle is still running.
 
 ## Transport
 
@@ -63,13 +65,16 @@ Current-address access requires explicit `supportsCurrentAddressRead = true`.
 Then `i2cWriteRead` must also accept a null TX pointer with zero TX length and
 issue a pure read. Existing adapters can leave this capability disabled. The
 core admits current reads only while its pointer is known; external bus access
-or recovery must call `invalidateCurrentAddress()`.
+or recovery must call `invalidateDeviceState()`.
 
 `TransportResult` contains a typed transport code, numeric detail, TX/RX completion
 counts and write-effect evidence. Successful callbacks must report exact counts.
 Failure RX data is discarded. If the controller cannot prove whether a failed
 write reached memory, report INDETERMINATE. A generic NACK is not proof of an
-address NACK or proof that no data reached the device.
+address NACK or proof that no data reached the device. If the callback refuses
+before any bus traffic, for example because the bus lock was not free, report
+NOT_STARTED with zero counts. The driver then ends the call with I2C_ERROR, but
+does not count a transport failure, and a write is NOT_COMMITTED.
 
 Optional `i2cProbe` is an address-only SLA+W/ACK/STOP transaction with zero data
 bytes. It supports EEPROM ACK polling. It must not send a dummy memory byte or
@@ -141,18 +146,35 @@ preserves accepted bytes and the physical write-cycle barrier. The existing
 `poll`/`cancel`/`takeResult` methods remain available to a serialized owner
 that does not need ID checks.
 
-STOP starts the physical programming cycle. The timed wait includes the
-configured maximum and a 1 ms margin.
+STOP starts the physical programming cycle. The timed wait is the configured
+maximum, rounded up to steps of `Config::clockStepMs`, plus one step. The extra
+step is needed because the first step can be almost over when the wait starts.
 An active write using ACK polling can finish earlier on ACK. Only an address
 NACK with zero transferred bytes from a probe that starts before the deadline
 counts as busy, also if the callback returns after it. A NACK from a probe that
 starts at or after the deadline fails the operation. Cancellation or timeout cannot undo an
 already accepted page. `cancel()` and `end()` are bus-silent and preserve that
-pending physical-cycle barrier; advance time through `tick()`/`poll()` before
-rebinding or admitting more work. A terminal or ended operation's barrier can
+pending physical-cycle barrier. A terminal or ended operation's barrier can
 expire by time alone. `end()` releases callback contexts and retains the terminal
 result for consumption. Do not destroy/recreate a driver or access the same chip
-through another instance to bypass a pending write cycle.
+through another instance to bypass a pending write cycle. A new object, also
+after a restart of the host, knows nothing about it: wait the maximum tWR first.
+
+The next call after such a write depends on the clock:
+
+- With `Config::nowMs`, each call reads the clock itself. It answers BUSY
+  (`BusyDetail::WRITE_CYCLE`) only while the write cycle really lasts. After
+  `end()`, `bind()` uses the clock of the new configuration.
+- Without a clock, `bind`, `start*` and `request*` are taken and the first
+  transfer waits in `poll()`. Calls that need the chip at once (`begin`, `probe`,
+  `recover`, the synchronous reads and current-address reads) answer BUSY until
+  `tick()` or `poll()` brings the time.
+
+Call `invalidateDeviceState()` when the chip may have restarted or changed its
+state without the driver: after a power loss of the chip, a bus recovery or
+access by another bus owner. It sends nothing. The driver forgets the chip's
+internal read pointer, the only volatile state that it tracks. Memory contents
+and a pending write-cycle barrier stay.
 
 ## Results
 
@@ -230,7 +252,7 @@ static message. `errorName()`/`toString()` give the symbolic name.
 | I2C_NACK_ADDR, I2C_NACK_DATA, I2C_NACK | Transport NACK_ADDRESS, NACK_DATA, NACK_UNSPECIFIED |
 | I2C_TIMEOUT | Transport TIMEOUT (callback or controller) |
 | I2C_BUS | Transport BUS_ERROR |
-| I2C_ERROR | Transport IO_ERROR, an unknown code, or completion counts that differ from the request |
+| I2C_ERROR | Transport IO_ERROR, NOT_STARTED, an unknown code, or completion counts that differ from the request |
 | WRITE_PROTECTED | Reserved; the driver never returns it, because an ACK or a mismatch cannot establish the WP state |
 
 For the I2C codes, `detail` carries the callback's `TransportResult::detail`.

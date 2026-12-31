@@ -74,6 +74,28 @@ struct SettingsSnapshot {
 /// replays a write automatically. Accepted bytes are acknowledged by the
 /// transport, completed bytes have finished their write cycle, and verified
 /// bytes were observed equal by readback.
+///
+/// A new object, also after a restart of the host, does not know a write cycle
+/// that another object started. Wait the chip's maximum tWR first.
+///
+/// Calls that write to the chip. No other call does. The driver asks no
+/// question, the application decides.
+///
+/// | Call | Writes | Effect | Undo |
+/// | --- | --- | --- | --- |
+/// | startWrite, requestWrite, requestVerifiedWrite | Main memory | Stays without power | Write the old bytes again |
+/// | startFill, requestFill, requestVerifiedFill | Main memory | Stays without power | Write the old bytes again |
+/// | startUpdate, requestUpdate | Main memory, only chunks that differ | Stays without power | Write the old bytes again |
+///
+/// In BlockingMemory the methods whose names begin with write, fill or update do
+/// the same.
+///
+/// Limits: the WP pin can stop every write in the table without an error. The
+/// address, page and length are checked against the selected Geometry only.
+/// Wear: one write cycle per chunk, also if the bytes are equal (update skips
+/// equal chunks). The data sheets name 1,000,000 cycles at 25 degrees Celsius,
+/// less when hot. Microchip counts per page, not per byte: a single byte wears
+/// its whole page.
 class EEPROM24Cxx {
 public:
   /// @brief Construct an unbound driver.
@@ -84,20 +106,27 @@ public:
   EEPROM24Cxx& operator=(EEPROM24Cxx&&) = delete;
   /// @brief Validate and store a configuration without bus traffic.
   ///
-  /// Bus silent; invalid config preserves binding. Pending work/results/write
-  /// cycles reject rebinding. Success resets passive health and logical state.
+  /// Bus silent; invalid config preserves binding. Pending work and results
+  /// reject rebinding. So does a write cycle, if a clock can tell its end: the
+  /// clock of the current binding, after end() the one in @p config. Without a
+  /// clock the new binding is taken and its first transfer waits in poll().
+  /// Success resets passive health and logical state.
   /// Binding selects a layout; it does not identify the chip.
   /// @param config Configuration to copy.
   /// @return Ok; BUSY with a BusyDetail while work, a result or a write cycle
   ///         is pending; INVALID_CONFIG for rejected callbacks, timeout,
-  ///         address, layout or limits.
+  ///         address, layout, clock step or limits.
   Status bind(const Config& config);
   /// @brief Bind, then run one tracked presence check.
   ///
   /// Bind, then one tracked nondestructive presence transaction. An I2C failure
   /// preserves the valid binding so the owner can diagnose/recover later.
   /// The check uses Config::i2cProbe when set, otherwise a one-byte read at
-  /// address 0 that does not seed current-address tracking.
+  /// address 0 that does not seed current-address tracking. It writes nothing.
+  /// An answer proves only that a chip is there: 24Cxx chips have no identity
+  /// to read, so a wrong type or size stays unseen.
+  /// Without a clock hook a pending write cycle gives BUSY and changes nothing
+  /// until tick() or poll() brings the time.
   /// @param config Configuration to copy.
   /// @return bind() failure, or the presence transaction status.
   Status begin(const Config& config);
@@ -129,7 +158,8 @@ public:
   /// @brief Run one tracked presence check.
   ///
   /// One tracked presence check; no reset, retries or configuration writes.
-  /// Bus repair stays with the application.
+  /// It ends with the same binding and unchanged memory, and proves only that
+  /// a chip answers. Bus repair stays with the application.
   /// @return Transport status; NOT_INITIALIZED or BUSY when gated.
   Status recover();
   /// @brief Alias of isBound().
@@ -217,6 +247,14 @@ public:
   /// Bus silent. Call after external chip access, bus recovery or power loss.
   /// Also discards a pending write's candidate pointer, without clearing tWR.
   void invalidateCurrentAddress();
+  /// @brief Tell the driver that the chip may have restarted.
+  ///
+  /// Bus silent. Call after a power loss of the chip, a bus recovery or access
+  /// by another bus owner. The driver then trusts nothing that it knew about
+  /// the chip's volatile state, which is the internal read pointer. Memory
+  /// contents stay. A pending write cycle is not shortened.
+  /// @return Ok; BUSY (TRANSFER_ACTIVE) while a transfer runs, which changes nothing.
+  Status invalidateDeviceState();
   /// @brief Return the time of the latest tracked success.
   ///
   /// Passive per-binding telemetry, reset by successful bind()/end(). Counts
@@ -248,6 +286,8 @@ public:
   /// Synchronous compatibility reads, tracked by health. readByte/readOnce
   /// perform at most one callback; read loops over bounded bank/RX chunks.
   /// All obey active/result/write-cycle gates. No wait, retries or allocation.
+  /// Without a clock hook they answer BUSY after a write until tick() or poll()
+  /// brings the time.
   /// Failed chunks leave output untouched; read may expose an earlier prefix.
   /// Zero length is allowed for read; readOnce requires 1..maxReadDataBytes()
   /// and cannot cross a bank boundary. Use startRead for owner-paced work.
@@ -263,6 +303,10 @@ public:
   ///         otherwise a validation, gate or transport status.
   Status readOnce(uint32_t address, uint8_t* data, size_t length);
   /// @brief Synchronously read a range in bounded chunks.
+  ///
+  /// Blocks for one transaction per chunk of at most maxReadDataBytes(), split
+  /// again at bank limits. Longest time: number of chunks times the longest
+  /// time of one i2cWriteRead callback. Use startRead() for owner-paced work.
   /// @param address First memory address.
   /// @param data Destination buffer; on failure it may hold an earlier prefix.
   /// @param length Bytes; zero performs no transaction.
@@ -274,6 +318,7 @@ public:
   /// These synchronous helpers split at RX limits, never wrap or cross banks.
   /// The exact Zetta preset tracks read array wrap and write page wrap; other
   /// presets track only read positions that remain within the same bank.
+  /// Longest time as read(): one callback per chunk of maxReadDataBytes().
   /// @param data Destination buffer.
   /// @param length Bytes, not crossing the current bank.
   /// @return Ok; UNSUPPORTED without opt-in; INVALID_PARAM without a known
@@ -297,6 +342,10 @@ public:
   /// bounded transport timeout. An expired deadline stays expired. The driver
   /// sees it if the next poll() or tick() comes at most 49.7 days (4294907295 ms)
   /// after the start. A time up to 60 s older than the start counts as zero.
+  /// A write cycle of earlier work gives BUSY while the clock hook shows that it
+  /// is still running. Without a clock hook the transfer is taken and waits in
+  /// poll(); only current-address reads answer BUSY, because the chip's pointer
+  /// is not known before the write cycle ends.
   /// The same admission rules apply to every start* and request* method.
   /// @param address First memory address.
   /// @param data Destination buffer, borrowed until the transfer is terminal.
@@ -496,9 +545,10 @@ public:
   /// @brief Advance the admitted transfer by a bounded number of transactions.
   ///
   /// At most maxTransactions physical callbacks; no waiting/delays/retries.
-  /// The timed tWR wait includes a 1 ms rounding margin and counts from the
-  /// clock reading after the write. Without a clock hook it counts from the next
-  /// time given to poll() or tick() that differs from the time of this poll.
+  /// The timed tWR wait is rounded up to steps of Config::clockStepMs, plus one
+  /// step, and counts from the clock reading after the write. Without a clock
+  /// hook it counts from the next time given to poll() or tick() that differs
+  /// from the time of this poll.
   /// Optional address-only ACK polling may end that conservative wait sooner;
   /// it requires a final readiness ACK and fails on NACK from a probe that
   /// starts at/after the deadline, however late an earlier probe returned.
@@ -621,6 +671,7 @@ private:
   bool _writePending = false;
   bool _writeTimed = false;
   bool _writeElapsed = false;
+  bool _ackPolling = false;
   uint32_t _writeStartedAt = 0;
   uint32_t _writeWaitMs = 0;
   uint8_t _writeAddress = 0;
@@ -634,20 +685,21 @@ private:
 
   bool active() const;
   bool terminal() const;
-  Status gate() const;
+  Status idle(const Config& clock, bool canWait);
+  Status gate(bool canWait);
   Status admit(TransferKind, uint32_t, size_t, uint32_t);
   Status request(uint32_t requestId, TransferKind kind, uint32_t address,
                  uint8_t* data, const uint8_t* source, uint8_t fillValue,
                  size_t length, uint32_t timeoutMs);
   uint32_t allocateRequestId();
-  Status validateRead(uint32_t address, uint8_t* data, size_t length) const;
-  Status validateCurrentRead(uint8_t* data, size_t length) const;
+  Status validateRead(uint32_t address, uint8_t* data, size_t length);
+  Status validateCurrentRead(uint8_t* data, size_t length);
   Status readTransaction(uint32_t address, size_t length, bool current, uint32_t& nowMs);
   Status readChunk(uint32_t address, uint8_t* data, size_t length, bool current);
   void observeRead(uint32_t address, size_t length);
   void finish(Status status, TransferState state);
   void settleWrite();
-  void track(Status status, uint32_t nowMs);
+  void track(const TransportResult& result, Status status, uint32_t nowMs);
   uint32_t afterCallback(uint32_t fallback) const;
   size_t encode(uint32_t address, uint8_t& busAddress);
   size_t chunkLength(uint32_t address, size_t remaining, bool writing) const;

@@ -27,6 +27,10 @@ bool updating(TransferKind k) { return k == TransferKind::UPDATE || k == Transfe
 bool verifiedWrite(TransferKind k) {
   return k == TransferKind::VERIFIED_WRITE || k == TransferKind::VERIFIED_FILL || k == TransferKind::VERIFIED_UPDATE;
 }
+// The adapter refused before any traffic: no effect on the chip and no sign of its health.
+bool notStarted(const TransportResult& r) {
+  return r.code == TransportCode::NOT_STARTED && r.completedTxBytes == 0 && r.completedRxBytes == 0;
+}
 bool knownFailure(TransportCode code) {
   switch (code) {
     case TransportCode::NACK_ADDRESS: case TransportCode::NACK_DATA:
@@ -37,6 +41,7 @@ bool knownFailure(TransportCode code) {
 }
 WriteCommit writeEvidence(const TransportResult& r, size_t prefix, size_t length) {
   const size_t expectedTx = prefix + length;
+  if (notStarted(r)) return WriteCommit::NOT_COMMITTED;
   const bool validCounts = r.completedTxBytes <= expectedTx && r.completedRxBytes == 0;
   if (!validCounts) return WriteCommit::INDETERMINATE;
   if (r.code == TransportCode::OK && r.completedTxBytes == expectedTx)
@@ -102,17 +107,21 @@ bool EEPROM24Cxx::active() const {
 bool EEPROM24Cxx::terminal() const {
   return _result.state != TransferState::IDLE && !active();
 }
-Status EEPROM24Cxx::gate() const {
-  if (!_bound) return Status::Error(Err::NOT_INITIALIZED, "No binding");
+Status EEPROM24Cxx::idle(const Config& clock, bool canWait) {
   if (active()) return busy(BusyDetail::TRANSFER_ACTIVE);
   if (terminal()) return busy(BusyDetail::RESULT_PENDING);
-  if (_writePending) return busy(BusyDetail::WRITE_CYCLE);
+  if (_writePending && clock.nowMs) tick(clock.nowMs(clock.timeUser));
+  // Without a clock this call cannot see the end of the write cycle, so BUSY
+  // could last for ever. Work that waits in poll() is taken instead.
+  if (_writePending && (clock.nowMs || !canWait)) return busy(BusyDetail::WRITE_CYCLE);
   return Status::Ok();
 }
+Status EEPROM24Cxx::gate(bool canWait) {
+  return _bound ? idle(_config, canWait) : Status::Error(Err::NOT_INITIALIZED, "No binding");
+}
 Status EEPROM24Cxx::bind(const Config& c) {
-  if (active()) return busy(BusyDetail::TRANSFER_ACTIVE);
-  if (terminal()) return busy(BusyDetail::RESULT_PENDING);
-  if (_writePending) return busy(BusyDetail::WRITE_CYCLE);
+  const Status ready = idle(_bound ? _config : c, true);
+  if (!ready.ok()) return ready;
   const Geometry g = c.variant == DeviceVariant::CUSTOM ? c.customGeometry : geometryFor(c.variant);
   if (!c.i2cWrite || !c.i2cWriteRead || c.i2cTimeoutMs < MIN_I2C_TIMEOUT_MS ||
       c.i2cTimeoutMs > MAX_I2C_TIMEOUT_MS || c.i2cAddress < cmd::MIN_ADDRESS ||
@@ -122,7 +131,8 @@ Status EEPROM24Cxx::bind(const Config& c) {
       g.bankAddressShift > 2 || g.bankAddressBits + g.bankAddressShift > 3 ||
       g.writeCycleMs == 0 || g.writeCycleMs > 1000 || c.writeCycleMs > 1000 ||
       (c.writeCycleMs != 0 && c.writeCycleMs < g.writeCycleMs) ||
-      c.maxTxBytes <= g.wordAddressBytes || c.maxRxBytes == 0)
+      c.maxTxBytes <= g.wordAddressBytes || c.maxRxBytes == 0 ||
+      c.clockStepMs == 0 || c.clockStepMs > MAX_CLOCK_STEP_MS)
     return Status::Error(Err::INVALID_CONFIG, "Invalid transport or memory geometry");
   const uint32_t bankSize = 1UL << (8U * g.wordAddressBytes);
   const uint32_t banks = (g.capacityBytes + bankSize - 1U) / bankSize;
@@ -139,8 +149,14 @@ Status EEPROM24Cxx::bind(const Config& c) {
   return Status::Ok();
 }
 Status EEPROM24Cxx::begin(const Config& c) {
-  Status s = bind(c);
+  Status s = idle(_bound ? _config : c, false); // The presence check cannot wait.
+  if (s.ok()) s = bind(c);
   return s.ok() ? presence(true) : s;
+}
+Status EEPROM24Cxx::invalidateDeviceState() {
+  if (active()) return busy(BusyDetail::TRANSFER_ACTIVE);
+  invalidateCurrentAddress();
+  return Status::Ok();
 }
 void EEPROM24Cxx::end() {
   if (active()) finish(Status::Error(Err::CANCELLED, "Driver ended"), TransferState::CANCELLED);
@@ -178,12 +194,13 @@ void EEPROM24Cxx::tick(uint32_t nowMs) {
   if (elapsedMs(nowMs, _writeStartedAt) >= _writeWaitMs) _writeElapsed = true;
   // ACK-polling jobs require a successful readiness transaction even after
   // the maximum tWR. Terminal/cancelled jobs release their barrier by time.
-  if (_writeElapsed && (!active() || !_config.i2cProbe)) settleWrite();
+  if (_writeElapsed && (!active() || !_ackPolling)) settleWrite();
 }
 uint32_t EEPROM24Cxx::afterCallback(uint32_t fallback) const {
   return _config.nowMs ? _config.nowMs(_config.timeUser) : fallback;
 }
-void EEPROM24Cxx::track(Status s, uint32_t nowMs) {
+void EEPROM24Cxx::track(const TransportResult& r, Status s, uint32_t nowMs) {
+  if (notStarted(r)) return;
   if (s.ok()) {
     increment(_health.totalSuccess);
     _health.consecutiveFailures = 0;
@@ -236,7 +253,7 @@ size_t EEPROM24Cxx::chunkLength(uint32_t address, size_t remaining, bool isWrite
   return n;
 }
 Status EEPROM24Cxx::presence(bool tracked) {
-  const Status g = gate();
+  const Status g = gate(false);
   if (!g.ok()) return g;
   TransportResult r;
   size_t tx = 0, rx = 0;
@@ -250,8 +267,8 @@ Status EEPROM24Cxx::presence(bool tracked) {
     invalidateCurrentAddress(); // Diagnostic fallback deliberately does not seed pointer ownership.
   }
   const Status s = transportStatus(r, tx, rx);
-  if (!s.ok()) invalidateCurrentAddress();
-  if (tracked) track(s, afterCallback(_nowMs));
+  if (!s.ok() && !notStarted(r)) invalidateCurrentAddress();
+  if (tracked) track(r, s, afterCallback(_nowMs));
   return s;
 }
 Status EEPROM24Cxx::probe() { return presence(false); }
@@ -311,15 +328,15 @@ void EEPROM24Cxx::observeRead(uint32_t address, size_t length) {
     invalidateCurrentAddress();
   }
 }
-Status EEPROM24Cxx::validateRead(uint32_t address, uint8_t* data, size_t length) const {
-  const Status ready = gate();
+Status EEPROM24Cxx::validateRead(uint32_t address, uint8_t* data, size_t length) {
+  const Status ready = gate(false);
   if (!ready.ok()) return ready;
   if (length && !data) return Status::Error(Err::INVALID_PARAM, "Null read buffer");
   if (address > _geometry.capacityBytes || length > static_cast<size_t>(_geometry.capacityBytes - address))
     return Status::Error(Err::ADDRESS_OUT_OF_RANGE, "Read range exceeds selected capacity");
   return Status::Ok();
 }
-Status EEPROM24Cxx::validateCurrentRead(uint8_t* data, size_t length) const {
+Status EEPROM24Cxx::validateCurrentRead(uint8_t* data, size_t length) {
   const Status ready = validateRead(_currentAddress, data, length);
   if (!ready.ok()) return ready;
   if (!_config.supportsCurrentAddressRead)
@@ -338,7 +355,7 @@ Status EEPROM24Cxx::readTransaction(uint32_t address, size_t length, bool curren
       current ? 0 : prefix, _rx, length, _config.i2cTimeoutMs, _config.i2cUser);
   const Status s = transportStatus(result, current ? 0 : prefix, length);
   nowMs = afterCallback(nowMs);
-  track(s, nowMs);
+  track(result, s, nowMs);
   if (s.ok()) observeRead(address, length);
   return s;
 }
@@ -379,7 +396,7 @@ Status EEPROM24Cxx::readCurrentAddress(uint8_t* data, size_t length) {
   return Status::Ok();
 }
 Status EEPROM24Cxx::admit(TransferKind kind, uint32_t address, size_t length, uint32_t timeoutMs) {
-  Status s = gate();
+  Status s = gate(true);
   if (!s.ok()) return s;
   if (timeoutMs >= HALF_RANGE) return Status::Error(Err::INVALID_PARAM, "Deadline must be below 2^31 ms");
   if (timeoutMs && !_config.nowMs)
@@ -398,6 +415,10 @@ Status EEPROM24Cxx::admit(TransferKind kind, uint32_t address, size_t length, ui
   _started = false;
   _deadlineExpired = false;
   _timeoutMs = timeoutMs;
+  // A write cycle that is still pending belongs to earlier work, perhaps to
+  // another chip. It ends by time and adds nothing to this transfer.
+  _ackPolling = false;
+  _pendingLength = 0;
   if (length == 0) {
     _result.match = _verifyPhase || verifiedWrite(kind);
     finish(Status::Ok(), TransferState::SUCCEEDED);
@@ -530,7 +551,7 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       break;
     }
     if (_writePending) {
-      if (!_config.i2cProbe || calls == maxTransactions) break;
+      if (!_ackPolling || calls == maxTransactions) break;
       const TransportResult r = _config.i2cProbe(_writeAddress, _config.i2cTimeoutMs, _config.i2cUser);
       ++calls;
       nowMs = afterCallback(nowMs);
@@ -546,7 +567,7 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
           finish(Status::Error(Err::TIMEOUT, "Owner transfer deadline expired"), TransferState::TIMED_OUT);
         break; // Never spin on a busy EEPROM inside one poll call.
       }
-      track(s, nowMs);
+      track(r, s, nowMs);
       if (!s.ok()) {
         finish(s, TransferState::FAILED);
         break;
@@ -602,7 +623,7 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       ++calls;
       nowMs = afterCallback(nowMs);
       const Status s = transportStatus(r, prefix + n, 0);
-      track(s, nowMs);
+      track(r, s, nowMs);
       _updateCompared = false;
       const WriteCommit commit = writeEvidence(r, prefix, n);
       _result.lastChunkCommit = commit;
@@ -614,8 +635,10 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
         _writePending = true;
         _pendingLength = commit == WriteCommit::ACCEPTED ? n : 0;
         _writeAddress = busAddress;
-        _writeWaitMs = (_config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs) +
-            cmd::TIMER_QUANTIZATION_MARGIN_MS;
+        _ackPolling = _config.i2cProbe != nullptr;
+        // Rounded up to clock steps, plus one: the first step can be almost over.
+        const uint32_t cycle = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
+        _writeWaitMs = ((cycle + _config.clockStepMs - 1U) / _config.clockStepMs + 1U) * _config.clockStepMs;
         _writeStartedAt = nowMs;
         _writeTimed = _config.nowMs != nullptr; // Without a clock nowMs is older than the write.
         _writeElapsed = false;

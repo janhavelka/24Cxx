@@ -6,6 +6,16 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Config::clockStepMs` for clocks with steps longer than 1 ms, such as a 10 ms
+  scheduler tick. The write-cycle wait is rounded up to whole steps, plus one.
+- `invalidateDeviceState()` tells the driver that the chip may have restarted.
+- `TransportCode::NOT_STARTED` for a callback that refuses before any bus
+  traffic. It changes no health counter and proves that a write had no effect.
+- The driver header lists all calls that write, with their effect, limits and
+  wear, and names the longest time of the synchronous reads.
+
 ### Fixed
 
 - The Python qualification runner now checks each `rw_suite` and `stress_mix`
@@ -23,6 +33,12 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   `writeReadyAtMs` is only the earliest possible value until that first time.
 - An expired write-cycle wait or logical deadline stays expired. Before, it could
   open again when nobody serviced the driver for 25 or 50 days.
+- With a clock hook, `bind`, `begin`, `start*`, `request*`, `probe`, `recover` and
+  the synchronous reads now see the end of an earlier write cycle themselves.
+  Before, they answered BUSY until somebody called `tick()` or `poll()`.
+- Without a clock hook, `bind`, `start*` and `request*` are now accepted during an
+  earlier write cycle, and the transfer waits for its end in `poll()`. Before,
+  they could answer BUSY for ever.
 - An update that skipped every chunk reports `writeStatus` OK also when its last
   comparison reaches the logical deadline.
 - A callback that reports NACK_ADDRESS and NOT_COMMITTED together with completed

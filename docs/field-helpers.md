@@ -158,8 +158,9 @@ programming wait. Generic/custom profiles conservatively invalidate at uncertain
 bank/array boundaries and after writes. Current-read requests cannot cross a
 bank or wrap at capacity. Successful bind, end, transport faults and
 pointer-changing fallback probes invalidate the pointer; a rejected bind leaves
-the previous binding and pointer intact. Call `invalidateCurrentAddress()` after
-external bus access or physical recovery. This also discards a pending write's
+the previous binding and pointer intact. Call `invalidateDeviceState()` after
+external bus access, physical recovery or a power loss of the chip.
+`invalidateCurrentAddress()` does the same, also while a transfer runs. This also discards a pending write's
 candidate pointer without discarding its write-cycle barrier.
 
 The 2026-12-05 bench session checked the Zetta tracking on hardware: after each

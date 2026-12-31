@@ -16,5 +16,5 @@ constexpr uint8_t MAX_ADDRESS = 0x57; ///< Highest accepted Config::i2cAddress.
 constexpr size_t MAX_WRITE_DATA_BYTES = 128; ///< Data bytes per write transaction, excluding the pointer.
 constexpr size_t MAX_READ_CHUNK = 128; ///< Data bytes per read transaction.
 constexpr uint32_t DEFAULT_WRITE_CYCLE_MS = 5; ///< Maximum tWR of the default Zetta part.
-constexpr uint32_t TIMER_QUANTIZATION_MARGIN_MS = 1; ///< Margin added to every timed tWR wait.
+constexpr uint32_t TIMER_QUANTIZATION_MARGIN_MS = 1; ///< Default Config::clockStepMs, the margin of every timed tWR wait.
 }} // namespace EEPROM24Cxx::cmd

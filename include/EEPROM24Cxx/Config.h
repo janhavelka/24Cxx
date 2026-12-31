@@ -46,6 +46,7 @@ using NowMsFn = uint32_t (*)(void*);
 constexpr uint32_t MIN_I2C_TIMEOUT_MS = 1; ///< Smallest accepted Config::i2cTimeoutMs.
 constexpr uint32_t DEFAULT_I2C_TIMEOUT_MS = 50; ///< Default Config::i2cTimeoutMs.
 constexpr uint32_t MAX_I2C_TIMEOUT_MS = 1000; ///< Largest accepted Config::i2cTimeoutMs.
+constexpr uint32_t MAX_CLOCK_STEP_MS = 1000; ///< Largest accepted Config::clockStepMs.
 
 /// Internal TX buffer size: a two-byte pointer plus cmd::MAX_WRITE_DATA_BYTES.
 constexpr size_t MAX_TRANSPORT_TX_BYTES = 130;
@@ -72,5 +73,10 @@ struct Config {
   uint32_t writeCycleMs = 0; ///< Zero uses geometry; override cannot shorten its tWR.
   uint8_t offlineThreshold = 0; ///< Diagnostic only; zero disables OFFLINE.
   bool supportsCurrentAddressRead = false; ///< Opt in only if zero-TX reads are supported.
+
+  /// Step of the clock behind nowMs, tick() and poll(), 1 to 1000 ms. Set it to
+  /// the tick length if the time comes from a scheduler tick, such as 10 ms.
+  /// The timed tWR wait is rounded up to whole steps, plus one step.
+  uint32_t clockStepMs = cmd::TIMER_QUANTIZATION_MARGIN_MS;
 };
 } // namespace EEPROM24Cxx

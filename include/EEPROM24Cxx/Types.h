@@ -62,7 +62,8 @@ enum class TransportCode : uint8_t {
   TIMEOUT, ///< The callback or controller timeout expired.
   BUS_ERROR, ///< Arbitration loss, controller or physical bus fault.
   IO_ERROR, ///< Other terminal platform failure.
-  NACK_UNSPECIFIED ///< A NACK occurred, but the controller cannot prove which byte.
+  NACK_UNSPECIFIED, ///< A NACK occurred, but the controller cannot prove which byte.
+  NOT_STARTED ///< Refused before any bus traffic, for example because the bus lock was not free.
 };
 /// @brief Return the enumerator name of a transport code.
 /// @param code Transport code.
@@ -76,6 +77,7 @@ constexpr const char* transportCodeName(TransportCode code) {
     case TransportCode::BUS_ERROR: return "BUS_ERROR";
     case TransportCode::IO_ERROR: return "IO_ERROR";
     case TransportCode::NACK_UNSPECIFIED: return "NACK_UNSPECIFIED";
+    case TransportCode::NOT_STARTED: return "NOT_STARTED";
     default: return "UNKNOWN";
   }
 }
@@ -109,7 +111,9 @@ constexpr const char* writeCommitName(WriteCommit commit) {
 /// NOT_COMMITTED only with independent proof and no completed memory-data bytes.
 /// ACCEPTED on failure needs full counts and TIMEOUT/BUS_ERROR/IO_ERROR after
 /// acceptance. Unknown codes, malformed counts and contradictory failure
-/// claims normalize to INDETERMINATE. Exact successful counts prove transport
+/// claims normalize to INDETERMINATE. NOT_STARTED with zero counts proves that
+/// nothing reached the chip: the write is NOT_COMMITTED and health stays as it
+/// was. Exact successful counts prove transport
 /// acceptance regardless of the writeCommit hint. Failed reads expose no
 /// received bytes to application buffers.
 struct TransportResult {

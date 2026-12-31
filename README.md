@@ -66,8 +66,10 @@ For an explicit programming operation, call
 then service and consume it the same way. Keep `data` unchanged until completion.
 STOP starts the write cycle. The driver polls readiness with an address-only
 probe when configured, otherwise it waits for the configured write time.
-After a failure or cancellation, keep servicing any pending write cycle with
-`tick()` or `poll()`. Inspect accepted, completed and verified byte counts
+After a failure or cancellation the write cycle still runs. With a clock hook the
+next call answers BUSY until it is over; without one, call `tick()` or `poll()`.
+If the chip may have lost power, or after a bus recovery, call
+`invalidateDeviceState()`. Inspect accepted, completed and verified byte counts
 and write-commit evidence before deciding what to do next. The driver never
 replays an uncertain write.
 

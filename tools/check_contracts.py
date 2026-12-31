@@ -9,8 +9,42 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def bodies(source, owner):
+    """Map each method name of a class to its text, up to the next definition."""
+    parts = re.split(rf"^\S.*?\b{owner}::(\w+)\(", source, flags=re.M)
+    found = {}
+    for name, body in zip(parts[1::2], parts[2::2]):
+        found[name] = found.get(name, "") + body
+    return found
+
+
+def table_calls(text, start, end):
+    """Return the call names in the first column of a table."""
+    rows = re.findall(r"^\s*(?:///\s*)?\|\s*([^|]+?)\s*\|", text[text.index(start):text.index(end)], re.M)
+    return {name for row in rows for name in re.findall(r"\b[a-z]+[A-Z]\w*", row)}
+
+
+def check_writing_calls(errors):
+    """The driver header lists exactly the calls that write to the chip."""
+    source = read("src/EEPROM24Cxx.cpp")
+    kinds = set(re.findall(r"TransferKind::(\w+)", source[source.index("bool writing("):source.index("bool filling(")]))
+    calls = {name for name, body in bodies(source, "EEPROM24Cxx").items()
+             if name not in ("admit", "request", "poll") and kinds & set(re.findall(r"TransferKind::(\w+)", body))}
+    listed = table_calls(read("include/EEPROM24Cxx/EEPROM24Cxx.h"), "Calls that write to the chip.", "/// Limits:")
+    if not calls or calls != listed:
+        errors.append(f"table of writing calls in EEPROM24Cxx.h differs: {sorted(calls ^ listed)}")
+    for name, body in bodies(read("src/BlockingMemory.cpp"), "BlockingMemory").items():
+        if calls & set(re.findall(r"_driver\.(\w+)", body)) and not re.match(r"write|fill|update", name):
+            errors.append(f"BlockingMemory::{name} writes, but its name does not say so")
+
+
 def main():
     errors = []
+    check_writing_calls(errors)
     for folder in ("include", "src"):
         for path in (ROOT / folder).rglob("*"):
             if path.suffix not in (".h", ".cpp"):
