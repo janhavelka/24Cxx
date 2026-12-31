@@ -146,7 +146,7 @@ PlatformIO installation is used through the repository wrapper:
 .\scripts\pio.cmd run --project-dir examples/esp_idf/basic -e esp32s3 -e esp32s2
 ```
 
-Native ESP-IDF 5.3 or newer, using `driver/i2c_master.h`, also supports:
+Native ESP-IDF 5.5.5 or newer, using `driver/i2c_master.h`, also supports:
 
 ```sh
 idf.py -C examples/esp_idf/basic set-target esp32s3 build

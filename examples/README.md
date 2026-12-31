@@ -28,7 +28,7 @@ From the repository root, with the existing managed PlatformIO installation:
 The first command builds Arduino examples; the second builds native ESP-IDF.
 Both configurations use a 4 MB firmware flash layout. The Arduino example
 requires Arduino-ESP32 3.3.11 or newer (the pinned pioarduino platform provides
-it). With ESP-IDF 5.3 or newer, run `idf.py` from the repository root.
+it). With ESP-IDF 5.5.5 or newer, run `idf.py` from the repository root.
 
 ```sh
 idf.py -C examples/esp_idf/basic set-target esp32s3 build

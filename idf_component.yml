@@ -6,4 +6,4 @@ repository: "https://github.com/janhavelka/24Cxx.git"
 maintainers:
   - "Jan Havelka (THYMOS Solution s.r.o.) <info@thymos.cz>"
 dependencies:
-  idf: ">=5.3.0"
+  idf: ">=5.5.5"

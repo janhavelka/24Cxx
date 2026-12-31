@@ -252,8 +252,8 @@ For a physical long-run qualification:
    interpret a surviving USB session as power-loss or endurance qualification.
 
 The transport choices were checked against the installed Arduino 3.3.11 and IDF
-sources, including the [IDF USB driver contract](https://github.com/espressif/esp-idf/blob/v5.3.2/components/esp_driver_usb_serial_jtag/include/driver/usb_serial_jtag.h)
-and [SDK console configuration](https://github.com/espressif/esp-idf/blob/v5.3.2/components/esp_system/Kconfig).
+sources, including the [IDF USB driver contract](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_usb_serial_jtag/include/driver/usb_serial_jtag.h)
+and [SDK console configuration](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_system/Kconfig).
 
 ## Manual scheduler and fault procedures
 

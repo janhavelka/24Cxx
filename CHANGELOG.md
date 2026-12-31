@@ -57,6 +57,10 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ### Changed
 
+- The lowest supported ESP-IDF version is now 5.5.5 (was 5.3). The I2C driver of
+  5.4 can wait without a limit for a free bus after a NACK, so a call could
+  outlast its timeout. CI builds the native example with 5.5.5 and 6.0.1.
+  Projects on ESP-IDF 5.3 to 5.5.4 stay on EEPROM24Cxx 1.1.1.
 - Updated the integration, CLI and hardware guides to distinguish read-only
   and mixed soaks, explain backup and restoration checks, and link the
   recorded ESP32-S3 results. Consolidated older software test reports and
