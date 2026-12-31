@@ -13,6 +13,8 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 - `invalidateDeviceState()` tells the driver that the chip may have restarted.
 - `TransportCode::NOT_STARTED` for a callback that refuses before any bus
   traffic. It changes no health counter and proves that a write had no effect.
+- Tests compare every preset and protocol constant with the values of a data
+  sheet, and `tools/check_contracts.py` reports a constant without such a row.
 - The driver header lists all calls that write, with their effect, limits and
   wear, and names the longest time of the synchronous reads.
 

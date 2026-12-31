@@ -42,9 +42,18 @@ def check_writing_calls(errors):
             errors.append(f"BlockingMemory::{name} writes, but its name does not say so")
 
 
+def check_constants(errors):
+    """Every protocol constant has its data-sheet value in the test table."""
+    constants = set(re.findall(r"^constexpr \w+ (\w+)", read("include/EEPROM24Cxx/CommandTable.h"), re.M))
+    tested = set(re.findall(r"CONSTANT\(cmd::(\w+),", read("test/test_datasheet/test_datasheet.cpp")))
+    if not constants or constants != tested:
+        errors.append(f"constants without a row in test_datasheet.cpp: {sorted(constants ^ tested)}")
+
+
 def main():
     errors = []
     check_writing_calls(errors)
+    check_constants(errors)
     for folder in ("include", "src"):
         for path in (ROOT / folder).rglob("*"):
             if path.suffix not in (".h", ".cpp"):

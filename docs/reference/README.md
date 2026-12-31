@@ -94,6 +94,12 @@ Inspected primary references whose local PDF downloads failed:
 - [Renesas R1EX24002A datasheet](https://www.renesas.com/en/document/dst/r1ex24002asas0ir1ex24002atas0i-datasheet-two-wire-serial-interface-2k-eeprom-256-word-x-8-bit?r=504006), R10DS0221EJ0200 Rev.2.00, 2013-11-07: browser-readable PDF, automated byte download returned HTTP 403.
 - [Renesas R1EX24xxx control-software application note](https://www.renesas.com/en/document/apn/rx-family-rl78-family-renesas-r1ex24xxx-series-serial-eeprom-control-software-rev103?r=504006), R01AN1075EJ0103 Rev.1.03, 2016-03-31: browser-readable PDF, automated byte download returned HTTP 403.
 
+Read for the preset values in `test/test_datasheet`, not archived:
+
+- [Microchip 24AA01/24LC01B](https://ww1.microchip.com/downloads/en/DeviceDoc/21711J.pdf), DS21711J, 2009, for `C01`. SHA-256 `96b0569a51066d9e73dbf57bb3e8d021b7a1796689a734651415bff8a93195c3`. The chip answers at all eight addresses, because it does not use its address pins.
+- [Microchip 24AA32A/24LC32A](https://ww1.microchip.com/downloads/en/DeviceDoc/21713M.pdf), DS21713M, for `C32`. SHA-256 `06fbdcfef132269452b0a56b2c24a4ae871a4ea3e157e56cc915e6f0a5d8bde5`.
+- ST M24M01-R/DF, DocID12943 Rev.14, from the link above. SHA-256 `2fcf2a055ea9b4cc71f14beadf472d5a864df6ee368a991262203fa99baf5e22`.
+
 The exact Zetta target and its normal-memory protocol are fully covered by the downloaded primary PDFs. These four unavailable local downloads are explicitly marked `unavailable` in the manifest.
 
 ## Manufacturer repository survey
