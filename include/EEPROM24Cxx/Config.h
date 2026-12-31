@@ -29,8 +29,9 @@ using I2cWriteFn = TransportResult (*)(uint8_t, const uint8_t*, size_t, uint32_t
 using I2cWriteReadFn = TransportResult (*)(uint8_t, const uint8_t*, size_t, uint8_t*, size_t, uint32_t, void*);
 /// @brief Optional address-only SLA+W/ACK/STOP; no data or memory pointer byte.
 ///
-/// Only this callback is used for write-cycle ACK polling. NACK_ADDRESS is
-/// expected write-busy until tWR expires; undifferentiated NACK is a failure.
+/// Only this callback is used for write-cycle ACK polling. NACK_ADDRESS from a
+/// call that starts before tWR expires is expected write-busy, also if the call
+/// returns later; undifferentiated NACK is a failure.
 /// It also serves presence checks. Arguments, in order: 7-bit I2C address,
 /// timeout in milliseconds and Config::i2cUser. Success reports zero TX/RX
 /// bytes. Returns the terminal TransportResult.

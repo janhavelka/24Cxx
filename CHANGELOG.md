@@ -12,6 +12,10 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   update against its own transfer in the active command session. It rejects
   out-of-order evidence and an `unchanged-update` PASS that reports any bytes
   accepted for writing.
+- An accepted write no longer fails when an ACK-polling callback gets the busy
+  answer within the write cycle but returns after it. The driver now decides by
+  the time the probe started, and the next `poll()` probes again. Before, such a
+  late return ended the write with I2C_NACK_ADDR and one tracked failure.
 
 ### Changed
 

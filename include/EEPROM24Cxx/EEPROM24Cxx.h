@@ -495,7 +495,8 @@ public:
   /// The timed tWR wait includes a 1 ms rounding margin. Without a clock hook
   /// it also includes the timeout of each callback through the write in this poll.
   /// Optional address-only ACK polling may end that conservative wait sooner;
-  /// it requires a final readiness ACK and fails on NACK at/after the deadline.
+  /// it requires a final readiness ACK and fails on NACK from a probe that
+  /// starts at/after the deadline, however late an earlier probe returned.
   /// A busy NACK ends the call. Without ACK polling, a pending write cycle
   /// ends the call until time releases it.
   /// A write is never replayed on error. ACK does not prove WP allowed storage;

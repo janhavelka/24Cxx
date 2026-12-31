@@ -20,6 +20,7 @@ struct Bus {
   std::vector<uint8_t> memory = std::vector<uint8_t>(524288, 0xFF);
   std::vector<Frame> frames;
   uint32_t ms = 0, busyUntil = 0, callbackAdvance = 0, observedTimeout = 0, pointer = 0;
+  uint32_t probeReturnDelay = 0; // Time between the answer on the bus and the callback's return.
   bool busy = false;
   unsigned calls = 0, writes = 0, reads = 0, probes = 0, failAt = 0;
   bool failAll = false, acceptFailedWrite = false, writeProtected = false;
@@ -69,8 +70,9 @@ struct Bus {
   static e::TransportResult probe(uint8_t slave, uint32_t timeout, void* p) {
     auto& b = *static_cast<Bus*>(p); ++b.calls; ++b.probes; b.observedTimeout = timeout; b.ms += b.callbackAdvance;
     b.frames.push_back({slave, 0, 0, 'p'});
+    const bool ready = b.ready(); b.ms += b.probeReturnDelay;
     if (b.failing()) return b.failure;
-    return b.ready() ? e::TransportResult::Ok(0, 0) : e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
+    return ready ? e::TransportResult::Ok(0, 0) : e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
   }
   e::Config config(e::DeviceVariant variant = e::DeviceVariant::ZETTA_ZD24C02B) {
     geometry = e::geometryFor(variant); e::Config c; c.variant = variant;
@@ -286,6 +288,28 @@ static void ackFaultsAndBufferLimits() {
   lc.maxTxBytes = std::numeric_limits<size_t>::max(); lc.maxRxBytes = lc.maxTxBytes;
   CHECK(ld.bind(lc).ok()); CHECK(ld.startFill(0, 0x37, 700, true).ok()); r = finish(ld, large, 10);
   CHECK(r.status.ok() && r.bytesVerified == 700); for (const auto& f : large.frames) CHECK(f.length <= 128);
+}
+static void ackAnswerReturnedAfterWriteTime() {
+  uint8_t data[8] = {}; e::TransferResult r;
+  for (const bool absent : {false, true}) {
+    Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.i2cProbe = Bus::probe; c.offlineThreshold = 1;
+    CHECK(d.bind(c).ok()); CHECK(d.startWrite(0, data, sizeof(data)).ok()); CHECK(d.poll(0).inProgress());
+    b.ms = 2; b.probeReturnDelay = 4; // Busy answer at 2 ms, returned at 6 ms when tWR and margin are over.
+    CHECK(d.poll(2, 50).inProgress()); CHECK(b.ms == 6 && b.probes == 1);
+    auto s = d.settingsSnapshot(); CHECK(s.writeBusyPolls == 1 && s.totalFailures == 0 && s.state == e::DriverState::READY);
+    CHECK(s.writeCyclePending && d.transferSnapshot().bytesCompleted == 0);
+    b.probeReturnDelay = 0; b.failAll = absent; b.failure = e::TransportResult::Error(e::TransportCode::NACK_ADDRESS);
+    CHECK(d.poll(6).is(absent ? e::Err::I2C_NACK_ADDR : e::Err::OK)); CHECK(b.probes == 2 && b.writes == 1);
+    s = d.settingsSnapshot(); CHECK(s.writeBusyPolls == 1 && s.totalFailures == (absent ? 1U : 0U));
+    CHECK(d.takeResult(r).ok()); CHECK(r.bytesCompleted == (absent ? 0U : 8U));
+  }
+  // The late return still ends a logical deadline, and a generic NACK stays a failure.
+  Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.i2cProbe = Bus::probe; CHECK(d.bind(c).ok());
+  CHECK(d.startWrite(0, data, 1, false, 4).ok()); CHECK(d.poll(0).inProgress()); b.ms = 2; b.probeReturnDelay = 4;
+  CHECK(d.poll(2).is(e::Err::TIMEOUT)); CHECK(d.settingsSnapshot().totalFailures == 0); CHECK(d.takeResult(r).ok());
+  d.tick(6); b.busy = false; b.probeReturnDelay = 0; CHECK(d.startWrite(0, data, 1).ok()); CHECK(d.poll(6).inProgress());
+  b.ms = 8; b.probeReturnDelay = 4; b.failAll = true; b.failure = e::TransportResult::Error(e::TransportCode::NACK_UNSPECIFIED);
+  CHECK(d.poll(8).is(e::Err::I2C_NACK)); CHECK(d.settingsSnapshot().totalFailures == 1);
 }
 static void postCallbackDeadlinesAndShortRead() {
   Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.maxRxBytes = 1; b.callbackAdvance = 4;
@@ -659,6 +683,7 @@ int main() {
     {"timing and ACK polling", timingAndAckPolling}, {"passive health and read failure", healthAndReadFailures},
     {"WP readback and fill", writeProtectionAndFill}, {"write evidence and no replay", writeEvidenceAndNoReplay},
     {"cancellation deadlines rollover", cancellationDeadlineAndRollover}, {"ACK faults and buffer limits", ackFaultsAndBufferLimits},
+    {"ACK answer returned after the write time", ackAnswerReturnedAfterWriteTime},
     {"post-callback deadlines and short reads", postCallbackDeadlinesAndShortRead},
     {"verification evidence and lifecycle", verificationEvidenceAndLifecycle},
     {"bank ACK and ended barrier", bankAckAndEndedBarrier},

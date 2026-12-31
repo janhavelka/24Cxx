@@ -142,8 +142,9 @@ that does not need ID checks.
 STOP starts the physical programming cycle. The timed wait includes the
 configured maximum, a 1 ms margin and any clockless callback allowance.
 An active write using ACK polling can finish earlier on ACK. Only an address
-NACK with zero transferred bytes before the deadline counts as busy. At or
-after the deadline, a NACK fails the operation. Cancellation or timeout cannot undo an
+NACK with zero transferred bytes from a probe that starts before the deadline
+counts as busy, also if the callback returns after it. A NACK from a probe that
+starts at or after the deadline fails the operation. Cancellation or timeout cannot undo an
 already accepted page. `cancel()` and `end()` are bus-silent and preserve that
 pending physical-cycle barrier; advance time through `tick()`/`poll()` before
 rebinding or admitting more work. A terminal or ended operation's barrier can

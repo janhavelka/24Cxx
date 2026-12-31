@@ -512,12 +512,15 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
     }
     if (_writePending) {
       if (!_config.i2cProbe || calls == maxTransactions) break;
+      // The chip answers during the callback, which can return after tWR. Only
+      // a probe that starts after tWR can show that the chip is missing.
+      const bool startedInWriteCycle = !reached(nowMs, _writeReadyAt);
       const TransportResult r = _config.i2cProbe(_writeAddress, _config.i2cTimeoutMs, _config.i2cUser);
       ++calls;
       nowMs = afterCallback(nowMs);
       const Status s = transportStatus(r, 0, 0);
       if (r.code == TransportCode::NACK_ADDRESS && r.completedTxBytes == 0 &&
-          r.completedRxBytes == 0 && !reached(nowMs, _writeReadyAt)) {
+          r.completedRxBytes == 0 && startedInWriteCycle) {
         increment(_health.writeBusyPolls);
         if (_timeoutMs && (nowMs - _startedAt) >= _timeoutMs)
           finish(Status::Error(Err::TIMEOUT, "Owner transfer deadline expired"), TransferState::TIMED_OUT);
