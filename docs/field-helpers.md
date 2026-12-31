@@ -15,7 +15,7 @@ named, not the inconsistent printed labels.
 | Identification Page, read and write (ZD24C32A pp. 7, 9; M24M01-D pp. 17, 20) | `startReadIdentificationPage`/`requestReadIdentificationPage`, `startWriteIdentificationPage`/`requestWriteIdentificationPage`; blocking `readIdentificationPage`, `writeIdentificationPage`, `writeVerifyIdentificationPage` | None yet |
 | Read-only unique ID (ZD24C32A pp. 1, 9) | `startReadUniqueId`/`requestReadUniqueId`; blocking `readUniqueId` | None yet |
 | Lock state of the Identification Page (M24M01-D p. 21) | `startReadIdentificationLock`/`requestReadIdentificationLock`; blocking `readIdentificationLock`. The Zetta sheets give no way to read it: UNSUPPORTED | None yet |
-| Permanent lock of the Identification Page (ZD24C32A p. 9; M24M01-D p. 17) | `startLockIdentificationPagePermanently`/`requestLockIdentificationPagePermanently`; blocking `lockIdentificationPagePermanently` | Never here |
+| Permanent lock of the Identification Page (ZD24C32A p. 9; M24M01-D p. 17) | `startLockIdentificationPagePermanently`/`requestLockIdentificationPagePermanently`; blocking `lockIdentificationPagePermanently` | Never here, see [its own example](field-helpers.md#example-for-the-permanent-lock) |
 | Identification Page as an ordering option (ZD24C64A) | No call: the sheet names the option, but gives no command for it | None |
 | Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling. Readback detects differing contents but cannot identify WP as the cause. | Optional `wp`, `wp 0`, `wp 1` with a configured GPIO that starts high |
 | Standby (p. 4) | Automatic after STOP/programming; no software sleep instruction | No extra command is needed |
@@ -100,6 +100,25 @@ forgets everything. Read the state first then.
 A locked page acknowledges its address but no data byte. A page write then fails
 with the NACK of the transport and `bytesAccepted` stays 0. An open page with WP
 high answers in the same way on some parts, so keep WP low for these calls.
+
+## Example for the permanent lock
+
+The normal examples and the test runner never lock the page. The lock gets its
+own example for Arduino and ESP-IDF and its own runner script later. They must:
+
+- have "permanent" in their names and share no command with the normal console,
+  and never be part of the normal runner or its long runs;
+- change nothing at the start, and show the part, the address and what will be
+  permanent;
+- ask for the number of the chip on the command line: the unique ID of a
+  ZD24C32A, or a number that the operator gave to another part;
+- save the plan, the page and, where possible, the lock state on disk first;
+- lock only after a typed confirmation that names this chip;
+- send the command once. After a lost answer they only read and report;
+- prove the result: the lock state where the part can show it, on every part a
+  page write that the chip refuses, then the unchanged page and a main memory
+  that still takes writes;
+- end with one clear line: locked, not locked, or not known.
 
 ## Synchronous access and typed storage
 
