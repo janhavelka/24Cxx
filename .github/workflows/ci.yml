@@ -49,6 +49,9 @@ jobs:
       matrix:
         version: [v5.5.5, v6.0.1]
         target: [esp32s2, esp32s3]
+        include:
+          - version: v6.1
+            target: esp32s3
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - shell: bash

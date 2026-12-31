@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cmath>
+#include <functional>
 #include <limits>
 
 namespace e = EEPROM24Cxx;
@@ -13,7 +14,7 @@ struct Model {
   uint8_t pointer = 0;
   uint32_t ms = 0, readyAt = 0;
   unsigned writes = 0, calls = 0, failAt = 0;
-  uint32_t waitOverrun = 0;
+  uint32_t waitOverrun = 0, callMs = 0;
   bool wp = false, stalled = false, advanceClockSample = false;
   static uint32_t clock(void* user) {
     auto& model = *static_cast<Model*>(user);
@@ -27,7 +28,7 @@ struct Model {
   static e::TransportResult read(uint8_t, const uint8_t* tx, size_t txLength,
       uint8_t* rx, size_t length, uint32_t, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.calls;
+    ++model.calls; model.ms += model.callMs;
     if (model.ms < model.readyAt) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS);
     if (model.failAt == model.calls) {
       std::memset(rx, 0xDE, length);
@@ -39,7 +40,7 @@ struct Model {
   }
   static e::TransportResult write(uint8_t, const uint8_t* tx, size_t length, uint32_t, void* user) {
     auto& model = *static_cast<Model*>(user);
-    ++model.writes; ++model.calls;
+    ++model.writes; ++model.calls; model.ms += model.callMs;
     if (model.ms < model.readyAt) return e::TransportResult::Error(e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
     if (model.failAt == model.calls) return e::TransportResult::Error(e::TransportCode::TIMEOUT);
     const uint8_t page = static_cast<uint8_t>(tx[0] & 0xF8U);
@@ -60,7 +61,68 @@ struct Model {
   }
 };
 
+// An earlier write cycle costs the next call time out of its own deadline, not an answer BUSY.
+static int earlierWriteCycle() {
+  Model model; e::EEPROM24Cxx device; e::BlockingMemory field(device, Model::wait, &model);
+  CHECK(field.bind(model.config()).ok());
+  constexpr int32_t WRITE_CYCLE = 10, TRANSFER_ACTIVE = 2, RESULT_PENDING = 7;
+  const uint8_t value = 0x5A; uint8_t bytes[4]{}; uint32_t number = 0, leftAt = 0; unsigned calls = 0;
+  // Leaves a write cycle behind. The driver waits 5 ms for it from now, the model needs 4 ms.
+  const auto leaveCycle = [&]() {
+    const bool left = field.writeByte(0, value, 1).is(e::Err::TIMEOUT) && device.settingsSnapshot().writeCyclePending;
+    leftAt = model.ms; calls = model.calls; return left;
+  };
+  const std::function<e::Status(uint32_t)> methods[] = {
+      [&](uint32_t limit) { return field.read(0, bytes, 4, limit); },
+      [&](uint32_t limit) { return field.readByte(0, bytes[0], limit); },
+      [&](uint32_t limit) { return field.readOnce(0, bytes, 1, limit); },
+      [&](uint32_t limit) { return field.readCurrentAddress(bytes, 1, limit); },
+      [&](uint32_t limit) { return field.readUint32Le(0, number, limit); },
+      [&](uint32_t limit) { return field.verify(0, &value, 1, limit); },
+      [&](uint32_t limit) { return field.verifyOnce(0, &value, 1, limit); },
+      [&](uint32_t limit) { return field.crc32(0, 8, number, limit); },
+      [&](uint32_t limit) { return field.write(0, &value, 1, limit); },
+      [&](uint32_t limit) { return field.writeOnce(0, &value, 1, limit); },
+      [&](uint32_t limit) { return field.fill(0, value, 1, limit); },
+      [&](uint32_t limit) { return field.writeVerify(0, &value, 1, limit); },
+      [&](uint32_t limit) { return field.fillVerify(0, value, 1, limit); },
+      [&](uint32_t limit) { return field.update(0, &value, 1, true, limit); },
+  };
+  for (const auto& method : methods) {
+    CHECK(leaveCycle() && method(1000).ok() && model.ms >= leftAt + 5);
+    // The deadline comes first: nothing is sent and the evidence of the earlier write stays.
+    CHECK(leaveCycle()); const auto request = field.lastResult().requestId; const e::Status late = method(5);
+    CHECK(late.is(e::Err::TIMEOUT) && late.detail == WRITE_CYCLE && model.ms == leftAt + 5 && model.calls == calls);
+    CHECK(field.lastResult().requestId == request && field.lastResult().bytesAccepted == 1);
+    // One deadline covers the wait and the transfer: 1 ms is left for a callback that takes 1 ms.
+    CHECK(leaveCycle()); model.callMs = 1; const e::Status shared = method(6); model.callMs = 0;
+    CHECK(shared.is(e::Err::TIMEOUT) && shared.detail == 0 && model.ms == leftAt + 6 && model.calls == calls + 1 && field.waitUntilReady().ok());
+  }
+  CHECK(leaveCycle() && field.readByte(0, bytes[0], 6).ok() && bytes[0] == value && model.ms == leftAt + 5);
+  CHECK(leaveCycle()); const e::Status shared = field.writeByte(1, 0x33, 6);
+  CHECK(shared.is(e::Err::TIMEOUT) && shared.detail == 0 && model.ms == leftAt + 6 && model.calls == calls + 1);
+  CHECK(field.lastResult().address == 1 && field.lastResult().bytesAccepted == 1 && field.waitUntilReady().ok() && model.data[1] == 0x33);
+  // A clock that stands still ends the wait too.
+  CHECK(leaveCycle()); model.stalled = true;
+  CHECK(field.readByte(0, bytes[0]).is(e::Err::TIMEOUT) && model.calls == calls); model.stalled = false;
+  // A wrong argument has its own answer. A missing buffer does not even wait.
+  CHECK(field.read(0, nullptr, 1).is(e::Err::INVALID_PARAM) && model.ms == leftAt);
+  CHECK(field.read(255, bytes, 2).is(e::Err::ADDRESS_OUT_OF_RANGE) && model.calls == calls);
+  // Only the owner can end his transfer and take his result: BUSY at once, also during its write cycle.
+  CHECK(device.startWrite(0, &value, 1).ok() && device.poll(model.ms, 1).inProgress()); leftAt = model.ms; calls = model.calls;
+  for (const int32_t detail : {TRANSFER_ACTIVE, RESULT_PENDING}) {
+    for (const auto& method : methods) { const e::Status owned = method(1000); CHECK(owned.is(e::Err::BUSY) && owned.detail == detail); }
+    if (detail == TRANSFER_ACTIVE) CHECK(device.cancel().ok());
+  }
+  e::TransferResult result; CHECK(device.takeResult(result).ok());
+  const e::Status rebind = field.begin(model.config()); // Has no deadline.
+  CHECK(rebind.is(e::Err::BUSY) && rebind.detail == WRITE_CYCLE && model.ms == leftAt && model.calls == calls);
+  CHECK(field.readByte(0, bytes[0]).ok());
+  return 0;
+}
+
 int main() {
+  if (earlierWriteCycle() != 0) return 1;
   uint8_t bytes[8]{};
   m::encodeUint32Le(0x78563412U, bytes);
   CHECK(bytes[0] == 0x12 && bytes[1] == 0x34 && bytes[2] == 0x56 && bytes[3] == 0x78);

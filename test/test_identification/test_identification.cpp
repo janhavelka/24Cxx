@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <type_traits>
 #include <vector>
 
@@ -41,7 +42,7 @@ struct Chip {
   const Part& part;
   Bytes memory, page, uid;
   bool locked = false, writeProtect = false, ignoresLock = false, namesNack = true, stopSlipsIn = false, polling = false;
-  uint32_t ms = 0, readyAt = 0;
+  uint32_t ms = 0, readyAt = 0, callMs = 0;
   std::vector<Bytes> writes, reads, probes;  // Slave address first.
   std::vector<size_t> readLengths;
   std::vector<uint32_t> times;               // One entry per bus access.
@@ -85,7 +86,7 @@ struct Chip {
     Chip& c = *static_cast<Chip*>(u); Bytes frame(tx, tx + n); frame.insert(frame.begin(), slave);
     const Fault fault = c.writeFault; c.writeFault = Fault::NONE;
     if (fault == Fault::NOT_STARTED) return e::TransportResult::Error(Code::NOT_STARTED);
-    c.writes.push_back(frame); c.times.push_back(c.ms);
+    c.writes.push_back(frame); c.times.push_back(c.ms); c.ms += c.callMs;
     if (fault == Fault::LOST_COMMAND) return e::TransportResult::Error(Code::TIMEOUT);
     if (!c.selected(slave)) return c.nack(0);
     const bool taken = c.store(slave, tx, n);
@@ -95,7 +96,7 @@ struct Chip {
   }
   static e::TransportResult read(uint8_t slave, const uint8_t* tx, size_t n, uint8_t* rx, size_t rxLen, uint32_t, void* u) {
     Chip& c = *static_cast<Chip*>(u); Bytes frame(tx, tx + n); frame.insert(frame.begin(), slave);
-    c.reads.push_back(frame); c.readLengths.push_back(rxLen); c.times.push_back(c.ms);
+    c.reads.push_back(frame); c.readLengths.push_back(rxLen); c.times.push_back(c.ms); c.ms += c.callMs;
     if (c.readFaultAfter >= 0 && c.readFaultAfter-- == 0) return e::TransportResult::Error(c.readFault);
     if (!c.selected(slave)) return c.nack(0);
     if (n > 2) { // Data bytes before a repeated START: the chip answers them and drops the write.
@@ -372,10 +373,32 @@ static void blocking(const Part& p) {
   }
   CHECK(b.lockIdentificationPagePermanently(CONSENT).code == e::Err::ALREADY_SENT && b.writeIdentificationPage(0, data.data(), 1).code == e::Err::I2C_NACK_DATA && t.chip.lockAttempts == 1);
 }
+// The blocking calls wait for an earlier write cycle inside their own deadline.
+static void blockingInWriteCycle(const Part& p) {
+  Rig t(p); e::BlockingMemory b(t.d, Chip::wait, &t.chip); uint8_t byte = 0x61, id[8]; Lock state = Lock::UNKNOWN; CHECK(t.bound);
+  const auto leaveCycle = [&]() { return b.writeIdentificationPage(0, &byte, 1, 1).code == e::Err::TIMEOUT && t.d.settingsSnapshot().writeCyclePending; };
+  std::vector<std::function<e::Status(uint32_t)>> methods = {
+      [&](uint32_t limit) { return b.readIdentificationPage(0, &byte, 1, limit); },
+      [&](uint32_t limit) { return b.writeIdentificationPage(0, &byte, 1, limit); },
+      [&](uint32_t limit) { return b.writeVerifyIdentificationPage(0, &byte, 1, limit); }};
+  if (p.hasUniqueId) methods.push_back([&](uint32_t limit) { return b.readUniqueId(id, limit); });
+  if (p.showsLock) methods.push_back([&](uint32_t limit) { return b.readIdentificationLock(state, limit); });
+  methods.push_back([&](uint32_t limit) { return b.lockIdentificationPagePermanently(CONSENT, limit); }); // The last one: it locks.
+  for (const auto& method : methods) {
+    const bool locks = &method == &methods.back(); if (!locks) CHECK(leaveCycle() && method(1000).ok());
+    // A deadline that ends in the wait sends nothing, so not the lock command either.
+    CHECK(leaveCycle()); const size_t frames = t.chip.frames(); const e::Status late = method(p.writeMs);
+    CHECK(late.code == e::Err::TIMEOUT && late.detail == 10 && t.chip.frames() == frames && t.chip.lockAttempts == 0);
+    // The rest of the deadline is left for the transfer: 1 ms, and the callback takes it.
+    CHECK(leaveCycle()); const uint32_t leftAt = t.chip.ms; t.chip.callMs = 1; const e::Status shared = method(p.writeMs + 1U); t.chip.callMs = 0;
+    CHECK(shared.code == e::Err::TIMEOUT && shared.detail == 0 && t.chip.ms == leftAt + p.writeMs + 1U && t.chip.locked == locks && b.waitUntilReady().ok());
+  }
+  CHECK(t.chip.lockAttempts == 1 && b.lastResult().bytesAccepted == 1 && b.lockIdentificationPagePermanently(CONSENT).code == e::Err::ALREADY_SENT);
+}
 int main() {
   for (const Part& p : parts) {
     pageWriteAndRead(p); pageEnd(p); ownerRequests(p); lockOnce(p); onlyTheLockCallLocks(p); lostAnswer(p); lockNotTaken(p);
-    lockStateRead(p); chipBusy(p); uniqueId(p); currentAddressIsLost(p); blocking(p);
+    lockStateRead(p); chipBusy(p); uniqueId(p); currentAddressIsLost(p); blocking(p); blockingInWriteCycle(p);
   }
   partsWithoutPage();
   if (failures == 0) std::printf("[PASS] Identification Page\n");

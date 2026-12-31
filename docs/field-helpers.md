@@ -170,9 +170,17 @@ builds that list source files explicitly must compile both library `.cpp` files.
 
 An application wait must return and must not re-enter the driver. The facade
 terminates after 1024 consecutive returned waits without clock advancement;
-neither a deadline nor this guard can preempt a blocked callback. Following a
-failed write, `waitUntilReady()` can explicitly settle an idle residual barrier
-without bus traffic or write replay. It rejects active/unconsumed operations.
+neither a deadline nor this guard can preempt a blocked callback.
+
+After a failed or timed-out write the chip can still be busy. The next facade
+call then waits for the end of that write cycle inside its own deadline, without
+bus traffic, and uses the rest of the time for its transfer. If the deadline
+comes first, it returns TIMEOUT with the detail `BusyDetail::WRITE_CYCLE`.
+Nothing was sent then, and `lastResult()` still belongs to the earlier request.
+`begin()` and `bind()` have no deadline and answer BUSY. An active transfer or an
+unconsumed result also gives BUSY, because time alone does not end it.
+`waitUntilReady()` waits for the same end without a transfer behind it. It never
+repeats a write.
 
 Typed methods include `read`/`write` pairs for `Uint8`, `Bool`, `Uint16Le`,
 `Uint32Le`, `Uint64Le`, their `Be` counterparts, `Int32Le`, `Int64Le`,

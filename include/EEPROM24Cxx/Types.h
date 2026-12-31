@@ -221,7 +221,7 @@ enum class TransferKind : uint8_t {
 enum class IdentificationLock : uint8_t {
   UNKNOWN = 0, ///< Not read, or the part has no documented way to read it.
   UNLOCKED, ///< The chip accepted a data byte for the page.
-  LOCKED ///< The chip refused a data byte for the page and still answered reads.
+  LOCKED ///< The chip refused a data byte for the page and still answered reads, as it also does with write protect high.
 };
 /// @brief Return the enumerator name of a lock state.
 /// @param lock Lock state.
@@ -364,8 +364,9 @@ struct TransferResult {
   uint8_t expected = 0; ///< Expected byte at mismatchOffset.
   uint8_t actual = 0; ///< Byte read back at mismatchOffset.
 
-  /// Lock state read by this transfer. For the permanent lock it is LOCKED only
-  /// if the chip confirmed it.
+  /// Lock state read by this transfer. A read alone also gives LOCKED while write
+  /// protect is high. After the permanent lock it is LOCKED only if the chip took
+  /// the command and then refused the data byte.
   IdentificationLock identificationLock = IdentificationLock::UNKNOWN;
 };
 } // namespace EEPROM24Cxx

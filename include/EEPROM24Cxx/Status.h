@@ -38,6 +38,9 @@ enum class Err : uint8_t {
   ALREADY_SENT = 21 ///< A permanent command already went out. Read its effect, the driver does not repeat it.
 };
 /// @brief Reason carried in Status::detail when the code is Err::BUSY.
+///
+/// BlockingMemory also uses WRITE_CYCLE with Err::TIMEOUT: it sent nothing,
+/// because an earlier write cycle lasted longer than the deadline of the call.
 enum class BusyDetail : int32_t {
   TRANSFER_ACTIVE = 2, ///< An admitted transfer has not reached a terminal state.
   RESULT_PENDING = 7, ///< A terminal result awaits takeResult().

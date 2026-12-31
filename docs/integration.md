@@ -173,7 +173,8 @@ The next call after such a write depends on the clock:
 
 - With `Config::nowMs`, each call reads the clock itself. It answers BUSY
   (`BusyDetail::WRITE_CYCLE`) only while the write cycle really lasts. After
-  `end()`, `bind()` uses the clock of the new configuration.
+  `end()`, `bind()` uses the clock of the new configuration. The `BlockingMemory`
+  methods with a deadline wait for the end instead of answering BUSY.
 - Without a clock, `bind`, `start*` and `request*` are taken and the first
   transfer waits in `poll()`. Calls that need the chip at once (`begin`, `probe`,
   `recover`, the synchronous reads and current-address reads) answer BUSY until
@@ -197,7 +198,7 @@ and a pending write-cycle barrier stay.
 | comparisonAttempted / compareStatus | Whether an update comparison ran and its latest transport outcome |
 | writeCommit | Aggregate NOT_APPLICABLE, NOT_COMMITTED, ACCEPTED, INDETERMINATE or VERIFIED effect evidence |
 | lastChunkCommit | Effect evidence for the most recent physical write chunk |
-| identificationLock | Lock state that the chip showed: UNKNOWN, UNLOCKED or LOCKED |
+| identificationLock | Lock state that the chip showed: UNKNOWN, UNLOCKED or LOCKED. A read gives LOCKED also while write protect is high |
 | failedChunkOffset / failedChunkLength | Request-relative failed read/write chunk or mismatch; cancellation/deadline uses phase progress (verification prefix during readback), with pending-write length when applicable |
 | status / writeStatus | Overall completion versus the most recent physical write result |
 | verificationAttempted / verifyStatus | Whether readback was attempted and its most recent transport/content outcome |
@@ -256,7 +257,7 @@ static message. `errorName()`/`toString()` give the symbolic name.
 | BUSY | Active work, an unconsumed result, a pending write cycle or a mismatched request ID; `detail` is a `BusyDetail`: TRANSFER_ACTIVE (2), RESULT_PENDING (7), REQUEST_ID_MISMATCH (8), WRITE_CYCLE (10) |
 | NO_RESULT | No transfer to poll, cancel or time out, or no terminal result to take |
 | CANCELLED | `cancel()`/`cancelTransfer()`, or `end()` during active work |
-| TIMEOUT | Logical or owner deadline (`timeoutMs`, `timeoutTransfer()`); not a bus timeout |
+| TIMEOUT | Logical or owner deadline (`timeoutMs`, `timeoutTransfer()`); not a bus timeout. From `BlockingMemory` with `detail` WRITE_CYCLE (10): an earlier write cycle outlasted the deadline, nothing was sent |
 | VERIFY_MISMATCH | Readback differs; `detail` is the request-relative offset. After the permanent lock: the page is still open |
 | UNSUPPORTED | Current-address read without `supportsCurrentAddressRead`; Identification Page, unique ID or lock state on a part that does not have it |
 | ALREADY_SENT | A second permanent lock before the chip showed that the page is open |

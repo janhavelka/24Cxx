@@ -4,7 +4,7 @@
 namespace EEPROM24Cxx {
 
 Status BlockingMemory::read(uint32_t address, uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startRead(address, data, length, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startRead(address, data, length, limit); });
 }
 
 Status BlockingMemory::readByte(uint32_t address, uint8_t& value, uint32_t timeoutMs) {
@@ -20,7 +20,7 @@ Status BlockingMemory::readOnce(uint32_t address, uint8_t* data, size_t length, 
 }
 
 Status BlockingMemory::readCurrentAddress(uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startCurrentRead(data, length, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startCurrentRead(data, length, limit); });
 }
 
 Status BlockingMemory::readCurrentAddress(uint8_t& value, uint32_t timeoutMs) {
@@ -31,7 +31,7 @@ Status BlockingMemory::readCurrentAddress(uint8_t& value, uint32_t timeoutMs) {
 }
 
 Status BlockingMemory::write(uint32_t address, const uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startWrite(address, data, length, false, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startWrite(address, data, length, false, limit); });
 }
 
 Status BlockingMemory::writeByte(uint32_t address, uint8_t value, uint32_t timeoutMs) {
@@ -44,11 +44,11 @@ Status BlockingMemory::writeOnce(uint32_t address, const uint8_t* data, size_t l
 }
 
 Status BlockingMemory::fill(uint32_t address, uint8_t value, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startFill(address, value, length, false, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startFill(address, value, length, false, limit); });
 }
 
 Status BlockingMemory::verify(uint32_t address, const uint8_t* expected, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startVerify(address, expected, length, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startVerify(address, expected, length, limit); });
 }
 
 Status BlockingMemory::verifyOnce(uint32_t address, const uint8_t* expected, size_t length, uint32_t timeoutMs) {
@@ -57,16 +57,16 @@ Status BlockingMemory::verifyOnce(uint32_t address, const uint8_t* expected, siz
 }
 
 Status BlockingMemory::writeVerify(uint32_t address, const uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startWrite(address, data, length, true, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startWrite(address, data, length, true, limit); });
 }
 
 Status BlockingMemory::fillVerify(uint32_t address, uint8_t value, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startFill(address, value, length, true, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startFill(address, value, length, true, limit); });
 }
 
 Status BlockingMemory::update(uint32_t address, const uint8_t* data, size_t length,
                              bool verify, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startUpdate(address, data, length, verify, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startUpdate(address, data, length, verify, limit); });
 }
 
 Status BlockingMemory::updateByte(uint32_t address, uint8_t value, bool verify, uint32_t timeoutMs) {
@@ -74,29 +74,29 @@ Status BlockingMemory::updateByte(uint32_t address, uint8_t value, bool verify, 
 }
 
 Status BlockingMemory::readIdentificationPage(uint32_t offset, uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startReadIdentificationPage(offset, data, length, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startReadIdentificationPage(offset, data, length, limit); });
 }
 
 Status BlockingMemory::writeIdentificationPage(uint32_t offset, const uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startWriteIdentificationPage(offset, data, length, false, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startWriteIdentificationPage(offset, data, length, false, limit); });
 }
 
 Status BlockingMemory::writeVerifyIdentificationPage(uint32_t offset, const uint8_t* data, size_t length, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startWriteIdentificationPage(offset, data, length, true, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startWriteIdentificationPage(offset, data, length, true, limit); });
 }
 
 Status BlockingMemory::readUniqueId(uint8_t (&id)[cmd::UNIQUE_ID_BYTES], uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startReadUniqueId(id, sizeof(id), timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startReadUniqueId(id, sizeof(id), limit); });
 }
 
 Status BlockingMemory::readIdentificationLock(IdentificationLock& state, uint32_t timeoutMs) {
-  const Status status = run(timeoutMs, [&]() { return _driver.startReadIdentificationLock(timeoutMs); });
+  const Status status = run(timeoutMs, [&](uint32_t limit) { return _driver.startReadIdentificationLock(limit); });
   if (status.ok()) state = _last.identificationLock;
   return status;
 }
 
 Status BlockingMemory::lockIdentificationPagePermanently(PermanentLock consent, uint32_t timeoutMs) {
-  return run(timeoutMs, [&]() { return _driver.startLockIdentificationPagePermanently(consent, timeoutMs); });
+  return run(timeoutMs, [&](uint32_t limit) { return _driver.startLockIdentificationPagePermanently(consent, limit); });
 }
 
 Status BlockingMemory::waitUntilReady(uint32_t timeoutMs) {
@@ -106,15 +106,22 @@ Status BlockingMemory::waitUntilReady(uint32_t timeoutMs) {
   if (snapshot.transferActive) return busy(BusyDetail::TRANSFER_ACTIVE);
   if (snapshot.resultPending) return busy(BusyDetail::RESULT_PENDING);
   if (!snapshot.writeCyclePending) return Status::Ok();
-  const uint32_t started = now();
+  return settleWriteCycle(now(), timeoutMs);
+}
+
+Status BlockingMemory::settleWriteCycle(uint32_t started, uint32_t& timeoutMs) {
   uint32_t previous = started;
   unsigned stalled = 0;
   for (;;) {
     const uint32_t current = now();
     _driver.tick(current);
-    if (current - started >= timeoutMs || stalled >= MAX_STALLED_WAITS)
+    const uint32_t elapsed = current - started;
+    if (elapsed >= timeoutMs || stalled >= MAX_STALLED_WAITS)
       return Status::Error(Err::TIMEOUT, "Write barrier wait timed out");
-    if (!_driver.settingsSnapshot().writeCyclePending) return Status::Ok();
+    if (!_driver.settingsSnapshot().writeCyclePending) {
+      timeoutMs -= elapsed;
+      return Status::Ok();
+    }
     _wait(1, _waitUser);
     observeClock(previous, stalled);
   }
