@@ -171,16 +171,70 @@ static void timingAndAckPolling() {
   CHECK(d.settingsSnapshot().totalFailures == 0);
   Bus slow; e::EEPROM24Cxx timer; auto tc = slow.config(); tc.nowMs = nullptr; tc.i2cTimeoutMs = 50;
   slow.callbackAdvance = 50; CHECK(timer.bind(tc).ok()); CHECK(timer.startWrite(0, bytes, 1).ok());
-  CHECK(timer.poll(0).inProgress()); CHECK(slow.ms == 50 && timer.settingsSnapshot().writeReadyAtMs == 56);
+  CHECK(timer.poll(0).inProgress()); CHECK(slow.ms == 50 && timer.settingsSnapshot().writeReadyAtMs == 6);
+  timer.tick(50); CHECK(timer.settingsSnapshot().writeReadyAtMs == 56); // Counts from the first time after the write.
   timer.tick(55); CHECK(timer.settingsSnapshot().writeCyclePending); CHECK(timer.poll(56).ok());
   CHECK(timer.takeResult(r).ok()); CHECK(r.bytesCompleted == 1 && slow.calls == 1);
   CHECK(timer.startRead(0, bytes, 1, 1).is(e::Err::INVALID_CONFIG)); CHECK(slow.calls == 1);
-  // A single poll can complete an ACK and start another write: account for all
-  // callback durations when no post-callback clock sample is available.
+  // A single poll can complete an ACK and start another write. The time of this
+  // poll is older than both writes and must not start the wait.
   Bus multi; e::EEPROM24Cxx md; auto mc = multi.config(); mc.nowMs = nullptr; mc.i2cProbe = Bus::probe;
   multi.callbackAdvance = 10; CHECK(md.bind(mc).ok()); CHECK(md.startWrite(0, bytes, sizeof(bytes)).ok());
   CHECK(md.poll(0, 3).inProgress()); CHECK(multi.writes == 2 && multi.probes == 1);
-  CHECK(md.settingsSnapshot().writeReadyAtMs == 156); r = finish(md, multi); CHECK(r.status.ok());
+  CHECK(md.settingsSnapshot().writeReadyAtMs == 6); r = finish(md, multi); CHECK(r.status.ok());
+}
+static void clocklessWaitStartsAfterWrite() {
+  uint8_t byte = 0x5A; e::TransferResult r;
+  // The task is stopped for 10 ms between its clock reading and the bus: STOP comes at 10 ms, not at 0.
+  for (const bool ended : {false, true}) {
+    Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.nowMs = nullptr; c.i2cTimeoutMs = 1; b.callbackAdvance = 10;
+    CHECK(d.bind(c).ok()); CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(0, 50).inProgress());
+    CHECK(b.ms == 10 && b.writes == 1); b.callbackAdvance = 0;
+    if (ended) { CHECK(d.cancel().ok()); CHECK(d.takeResult(r).ok()); d.end(); }
+    d.tick(0); // The same reading again says nothing about the time after the write.
+    for (uint32_t t = 10; t < 16; ++t) {
+      d.tick(t); CHECK(d.settingsSnapshot().writeCyclePending && d.transferSnapshot().bytesCompleted == 0);
+      CHECK(d.poll(t, 0).is(ended ? e::Err::NO_RESULT : e::Err::IN_PROGRESS));
+      if (ended) CHECK(d.bind(c).is(e::Err::BUSY));
+    }
+    b.ms = 16; CHECK(b.ready()); d.tick(16); CHECK(!d.settingsSnapshot().writeCyclePending && b.calls == 1);
+    if (ended) CHECK(d.bind(c).ok());
+    else { CHECK(d.poll(16).ok()); CHECK(d.takeResult(r).ok() && r.bytesCompleted == 1); }
+  }
+}
+static void expiredWaitStaysExpired() {
+  const uint8_t byte = 0; const uint32_t quarter = 0x40000000UL;
+  for (const bool answers : {false, true}) {
+    Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.i2cProbe = Bus::probe;
+    CHECK(d.bind(c).ok()); CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(0).inProgress());
+    CHECK(d.poll(quarter, 0).inProgress()); b.failAll = !answers;
+    b.failure = e::TransportResult::Error(e::TransportCode::NACK_ADDRESS);
+    b.busy = false; b.ms = 2 * quarter + 6U; // Half of the 32-bit range after the end of the write time.
+    CHECK(d.poll(b.ms).is(answers ? e::Err::OK : e::Err::I2C_NACK_ADDR));
+    CHECK(d.settingsSnapshot().writeBusyPolls == 0 && d.settingsSnapshot().totalFailures == (answers ? 0U : 1U));
+  }
+  // Released by time after a cancel, also when the clock has come round to the write.
+  Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.i2cProbe = Bus::probe; CHECK(d.bind(c).ok());
+  CHECK(d.startWrite(0, &byte, 1).ok()); CHECK(d.poll(0).inProgress()); CHECK(d.poll(6, 0).inProgress());
+  CHECK(d.cancel().ok()); d.tick(2); CHECK(!d.settingsSnapshot().writeCyclePending);
+}
+static void expiredDeadlineStaysExpired() {
+  const uint8_t byte = 0; const uint32_t quarter = 0x40000000UL; e::TransferResult r;
+  Bus b; e::EEPROM24Cxx d; CHECK(d.bind(b.config()).ok());
+  CHECK(d.startWrite(0, &byte, 1, false, 1).ok()); CHECK(d.poll(0, 0).inProgress());
+  d.tick(quarter); d.tick(2 * quarter); d.tick(3 * quarter);
+  CHECK(d.poll(0).is(e::Err::TIMEOUT)); CHECK(b.calls == 0); CHECK(d.takeResult(r).ok());
+  CHECK(r.state == e::TransferState::TIMED_OUT && r.bytesAccepted == 0 && !d.settingsSnapshot().writeCyclePending);
+  // A time up to 60 s older than the start counts as the start, for the limit and for the wait.
+  Bus o; e::EEPROM24Cxx od; CHECK(od.bind(o.config()).ok()); o.ms = 100000;
+  CHECK(od.startWrite(0, &byte, 1, false, 500).ok()); CHECK(od.poll(o.ms).inProgress()); CHECK(o.writes == 1);
+  od.tick(99999); od.tick(40000); CHECK(od.poll(40000, 0).inProgress()); CHECK(od.settingsSnapshot().writeCyclePending);
+  CHECK(od.poll(39999, 0).is(e::Err::TIMEOUT)); // One more millisecond is a gap of 49.7 days.
+  CHECK(!od.settingsSnapshot().writeCyclePending);
+  // The next job starts with a fresh limit, and a job without a limit never expires.
+  CHECK(d.startWrite(0, &byte, 1, false, 1).ok()); CHECK(d.poll(0).inProgress()); CHECK(d.cancel().ok());
+  CHECK(d.takeResult(r).ok()); d.tick(6); b.busy = false; uint8_t out = 0;
+  CHECK(d.startRead(0, &out, 1).ok()); CHECK(d.poll(6, 0).inProgress()); d.tick(6 + 2 * quarter); CHECK(d.poll(6).ok());
 }
 static void healthAndReadFailures() {
   Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.offlineThreshold = 2; c.maxRxBytes = 4; b.failAll = true;
@@ -242,6 +296,25 @@ static void writeEvidenceAndNoReplay() {
   CHECK(d.startWrite(0, data, 12).ok()); auto r = finish(d, b);
   CHECK(r.bytesAccepted == 8 && r.bytesCompleted == 8 && r.failedChunkOffset == 8 && r.failedChunkLength == 4);
   CHECK(r.writeCommit == e::WriteCommit::ACCEPTED && r.lastChunkCommit == e::WriteCommit::NOT_COMMITTED);
+}
+static void addressNackWithPointerBytes() {
+  const uint8_t data[4] = {1, 2, 3, 4}; e::TransferResult r;
+  const auto run = [&](e::DeviceVariant variant, e::TransportCode code, size_t tx, e::WriteCommit expected) {
+    Bus b; e::EEPROM24Cxx d; CHECK(d.bind(b.config(variant)).ok()); CHECK(d.startWrite(0, data, 4).ok());
+    b.failAll = true; b.failure = e::TransportResult::Error(code, 0, e::WriteCommit::NOT_COMMITTED, tx);
+    CHECK(!d.poll(0).inProgress()); CHECK(d.takeResult(r).ok());
+    CHECK(r.writeCommit == expected && r.lastChunkCommit == expected && r.bytesAccepted == 0 && b.writes == 1);
+    CHECK(d.settingsSnapshot().writeCyclePending == (expected == e::WriteCommit::INDETERMINATE));
+  };
+  const auto two = e::DeviceVariant::C32; const auto one = e::DeviceVariant::C02;
+  // The chip gets the pointer only after its address ACK: the report contradicts itself.
+  run(one, e::TransportCode::NACK_ADDRESS, 1, e::WriteCommit::INDETERMINATE);
+  run(two, e::TransportCode::NACK_ADDRESS, 1, e::WriteCommit::INDETERMINATE);
+  run(two, e::TransportCode::NACK_ADDRESS, 2, e::WriteCommit::INDETERMINATE);
+  run(one, e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
+  run(two, e::TransportCode::NACK_ADDRESS, 0, e::WriteCommit::NOT_COMMITTED);
+  run(one, e::TransportCode::TIMEOUT, 1, e::WriteCommit::NOT_COMMITTED);
+  run(two, e::TransportCode::TIMEOUT, 2, e::WriteCommit::NOT_COMMITTED);
 }
 static void cancellationDeadlineAndRollover() {
   uint8_t data[12] = {}; e::TransferResult r; Bus b; e::EEPROM24Cxx d; CHECK(d.bind(b.config()).ok());
@@ -432,7 +505,7 @@ static void requestIdentityAndStaleActions() {
   CHECK(d.requestVerifiedWrite(42, 0, bytes, 2).ok());
   CHECK(d.transferSnapshot().requestId == 42 && b.calls == 0);
   CHECK(d.pollTransfer(42, 0, 1).inProgress());
-  CHECK(d.settingsSnapshot().writeCyclePending && d.settingsSnapshot().writeReadyAtMs == 56);
+  CHECK(d.settingsSnapshot().writeCyclePending && d.settingsSnapshot().writeReadyAtMs == 6);
   const auto calls = b.calls;
   const auto mismatch = static_cast<int32_t>(e::BusyDetail::REQUEST_ID_MISMATCH);
   auto s = d.pollTransfer(41, 1000, 50); CHECK(s.is(e::Err::BUSY) && s.detail == mismatch);
@@ -453,7 +526,7 @@ static void requestIdentityAndStaleActions() {
   CHECK(d.settingsSnapshot().writeCyclePending && b.calls == calls);
   CHECK(d.cancelTransfer(42).is(e::Err::NO_RESULT) && d.timeoutTransfer(42).is(e::Err::NO_RESULT));
   CHECK(d.takeTransferResult(42, r).is(e::Err::NO_RESULT) && r.requestId == 42);
-  d.tick(55); CHECK(d.settingsSnapshot().writeCyclePending); d.tick(56);
+  d.tick(55); d.tick(60); CHECK(d.settingsSnapshot().writeCyclePending); d.tick(61);
   CHECK(!d.settingsSnapshot().writeCyclePending && b.calls == calls);
   CHECK(d.requestRead(43, 0, bytes, 2).ok());
   CHECK(d.cancelTransfer(42).detail == mismatch && d.isTransferBusy());
@@ -641,6 +714,21 @@ static void updateFailuresAndDeadlines() {
   CHECK(r.status.is(e::Err::VERIFY_MISMATCH) && r.bytesAccepted == 8 && r.bytesSkipped == 0);
   CHECK(r.writeCommit == e::WriteCommit::ACCEPTED && r.verifyStatus.is(e::Err::VERIFY_MISMATCH));
 }
+static void skippedUpdateEndsAtDeadline() {
+  uint8_t data[8]; std::memset(data, 0xFF, sizeof(data)); e::TransferResult r;
+  for (const bool verify : {false, true}) for (const bool equal : {true, false}) {
+    Bus b; e::EEPROM24Cxx d; CHECK(d.bind(b.config()).ok()); b.callbackAdvance = 3; b.memory[7] = equal ? 0xFF : 0;
+    CHECK(d.startUpdate(0, data, 8, verify, 3).ok()); CHECK(d.poll(0, 50).is(e::Err::TIMEOUT));
+    CHECK(d.takeResult(r).ok() && r.compareStatus.ok() && r.bytesCompared == 8 && b.writes == 0);
+    CHECK(r.writeStatus.is(equal ? e::Err::OK : e::Err::IN_PROGRESS)); // A different byte still needs its write.
+    CHECK(r.bytesSkipped == (equal ? 8U : 0U) && r.bytesCompleted == r.bytesSkipped);
+    CHECK(r.bytesAccepted == 0 && r.bytesVerified == 0 && r.writeCommit == e::WriteCommit::NOT_APPLICABLE);
+  }
+  // One equal chunk of two says nothing about the write of the other one.
+  Bus b; e::EEPROM24Cxx d; CHECK(d.bind(b.config()).ok()); b.callbackAdvance = 3; uint8_t two[16]{};
+  std::memset(two, 0xFF, 8); CHECK(d.startUpdate(0, two, 16, false, 3).ok()); CHECK(d.poll(0, 50).is(e::Err::TIMEOUT));
+  CHECK(d.takeResult(r).ok() && r.bytesSkipped == 8 && r.writeStatus.inProgress());
+}
 static void currentReadFaultsAndWriteReadiness() {
   Bus b; e::EEPROM24Cxx d; auto c = b.config(); c.supportsCurrentAddressRead = true; c.i2cProbe = Bus::probe;
   CHECK(d.bind(c).ok()); uint8_t data[2] = {0xCC, 0xCC}; e::TransferResult r;
@@ -684,6 +772,11 @@ int main() {
     {"WP readback and fill", writeProtectionAndFill}, {"write evidence and no replay", writeEvidenceAndNoReplay},
     {"cancellation deadlines rollover", cancellationDeadlineAndRollover}, {"ACK faults and buffer limits", ackFaultsAndBufferLimits},
     {"ACK answer returned after the write time", ackAnswerReturnedAfterWriteTime},
+    {"clockless wait starts after the write", clocklessWaitStartsAfterWrite},
+    {"an expired wait stays expired", expiredWaitStaysExpired},
+    {"an expired deadline stays expired", expiredDeadlineStaysExpired},
+    {"address NACK with pointer bytes", addressNackWithPointerBytes},
+    {"a skipped update ends at its deadline", skippedUpdateEndsAtDeadline},
     {"post-callback deadlines and short reads", postCallbackDeadlinesAndShortRead},
     {"verification evidence and lifecycle", verificationEvidenceAndLifecycle},
     {"bank ACK and ended barrier", bankAckAndEndedBarrier},

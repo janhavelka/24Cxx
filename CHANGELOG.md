@@ -16,6 +16,18 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   answer within the write cycle but returns after it. The driver now decides by
   the time the probe started, and the next `poll()` probes again. Before, such a
   late return ended the write with I2C_NACK_ADDR and one tracked failure.
+- Without a clock hook, the write-cycle wait now starts with the first time that
+  the driver gets after the write. Before, it counted from the time given to
+  `poll()` plus the callback timeouts, so a task stopped between its clock
+  reading and the write could end the wait while the chip was still busy.
+  `writeReadyAtMs` is only the earliest possible value until that first time.
+- An expired write-cycle wait or logical deadline stays expired. Before, it could
+  open again when nobody serviced the driver for 25 or 50 days.
+- An update that skipped every chunk reports `writeStatus` OK also when its last
+  comparison reaches the logical deadline.
+- A callback that reports NACK_ADDRESS and NOT_COMMITTED together with completed
+  TX bytes contradicts itself. The driver now treats the write as INDETERMINATE
+  and keeps the write-cycle barrier.
 
 ### Changed
 

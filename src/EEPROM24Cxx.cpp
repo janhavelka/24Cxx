@@ -6,7 +6,13 @@
 namespace EEPROM24Cxx {
 namespace {
 constexpr uint32_t HALF_RANGE = 0x80000000UL;
-bool reached(uint32_t now, uint32_t deadline) { return (now - deadline) < HALF_RANGE; }
+// 32 bits cannot tell a long gap from a time before the start. A time up to
+// this much older than the start counts as the start, so a gap up to 49.7 days works.
+constexpr uint32_t OLDER_TIME_MS = 60000;
+uint32_t elapsedMs(uint32_t nowMs, uint32_t startMs) {
+  const uint32_t elapsed = nowMs - startMs;
+  return elapsed > UINT32_MAX - OLDER_TIME_MS ? 0 : elapsed;
+}
 bool powerOfTwo(uint32_t n) { return n != 0 && (n & (n - 1)) == 0; }
 void increment(uint32_t& value) { if (value != UINT32_MAX) ++value; }
 Status busy(BusyDetail d) { return Status::Error(Err::BUSY, "Operation or write cycle pending", static_cast<int32_t>(d)); }
@@ -35,7 +41,9 @@ WriteCommit writeEvidence(const TransportResult& r, size_t prefix, size_t length
   if (!validCounts) return WriteCommit::INDETERMINATE;
   if (r.code == TransportCode::OK && r.completedTxBytes == expectedTx)
     return WriteCommit::ACCEPTED;
-  if (knownFailure(r.code) && r.writeCommit == WriteCommit::NOT_COMMITTED && r.completedTxBytes <= prefix)
+  // Without an address ACK no byte can follow, so such a count contradicts the claim.
+  const size_t provenLimit = r.code == TransportCode::NACK_ADDRESS ? 0 : prefix;
+  if (knownFailure(r.code) && r.writeCommit == WriteCommit::NOT_COMMITTED && r.completedTxBytes <= provenLimit)
     return WriteCommit::NOT_COMMITTED;
   if (r.completedTxBytes == expectedTx && r.writeCommit == WriteCommit::ACCEPTED &&
       (r.code == TransportCode::TIMEOUT || r.code == TransportCode::BUS_ERROR || r.code == TransportCode::IO_ERROR))
@@ -158,9 +166,19 @@ void EEPROM24Cxx::settleWrite() {
 }
 void EEPROM24Cxx::tick(uint32_t nowMs) {
   _nowMs = nowMs;
+  // Both limits are kept once reached: a 32-bit time can come back into them.
+  if (active() && _started && _timeoutMs && elapsedMs(nowMs, _startedAt) >= _timeoutMs) _deadlineExpired = true;
+  if (!_writePending) return;
+  // Without a clock the end of the write is unknown: the wait starts with the
+  // next time from the owner, not with the time taken before the write.
+  if (!_writeTimed && nowMs != _writeStartedAt) {
+    _writeTimed = true;
+    _writeStartedAt = nowMs;
+  }
+  if (elapsedMs(nowMs, _writeStartedAt) >= _writeWaitMs) _writeElapsed = true;
   // ACK-polling jobs require a successful readiness transaction even after
   // the maximum tWR. Terminal/cancelled jobs release their barrier by time.
-  if (_writePending && reached(nowMs, _writeReadyAt) && (!active() || !_config.i2cProbe)) settleWrite();
+  if (_writeElapsed && (!active() || !_config.i2cProbe)) settleWrite();
 }
 uint32_t EEPROM24Cxx::afterCallback(uint32_t fallback) const {
   return _config.nowMs ? _config.nowMs(_config.timeUser) : fallback;
@@ -270,7 +288,7 @@ SettingsSnapshot EEPROM24Cxx::settingsSnapshot() const {
   s.currentAddressKnown = _currentAddressKnown;
   s.currentAddress = _currentAddress;
   s.writeCyclePending = _writePending;
-  s.writeReadyAtMs = _writeReadyAt;
+  s.writeReadyAtMs = _writeStartedAt + _writeWaitMs;
   s.transferActive = active();
   s.resultPending = terminal();
   return s;
@@ -378,6 +396,7 @@ Status EEPROM24Cxx::admit(TransferKind kind, uint32_t address, size_t length, ui
   _verifyPhase = kind == TransferKind::VERIFY;
   _updateCompared = false;
   _started = false;
+  _deadlineExpired = false;
   _timeoutMs = timeoutMs;
   if (length == 0) {
     _result.match = _verifyPhase || verifiedWrite(kind);
@@ -506,23 +525,24 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
   size_t calls = 0;
   while (active()) {
     tick(nowMs);
-    if (_timeoutMs && (nowMs - _startedAt) >= _timeoutMs) {
+    if (_deadlineExpired) {
       finish(Status::Error(Err::TIMEOUT, "Owner transfer deadline expired"), TransferState::TIMED_OUT);
       break;
     }
     if (_writePending) {
       if (!_config.i2cProbe || calls == maxTransactions) break;
-      // The chip answers during the callback, which can return after tWR. Only
-      // a probe that starts after tWR can show that the chip is missing.
-      const bool startedInWriteCycle = !reached(nowMs, _writeReadyAt);
       const TransportResult r = _config.i2cProbe(_writeAddress, _config.i2cTimeoutMs, _config.i2cUser);
       ++calls;
       nowMs = afterCallback(nowMs);
       const Status s = transportStatus(r, 0, 0);
+      // The chip answers during the callback, which can return after tWR. Only
+      // a probe that starts after tWR can show that the chip is missing, so
+      // _writeElapsed must still hold the state from before the probe.
       if (r.code == TransportCode::NACK_ADDRESS && r.completedTxBytes == 0 &&
-          r.completedRxBytes == 0 && startedInWriteCycle) {
+          r.completedRxBytes == 0 && !_writeElapsed) {
         increment(_health.writeBusyPolls);
-        if (_timeoutMs && (nowMs - _startedAt) >= _timeoutMs)
+        tick(nowMs);
+        if (_deadlineExpired)
           finish(Status::Error(Err::TIMEOUT, "Owner transfer deadline expired"), TransferState::TIMED_OUT);
         break; // Never spin on a busy EEPROM inside one poll call.
       }
@@ -536,8 +556,6 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
     }
     size_t offset = _verifyPhase ? _result.bytesVerified : _result.bytesCompleted;
     if (offset == _result.bytesRequested) {
-      if (updating(_result.kind) && _result.bytesAccepted == 0 && _result.writeStatus.inProgress())
-        _result.writeStatus = Status::Ok(); // Every chunk matched without a write attempt.
       if (verifiedWrite(_result.kind) && !_verifyPhase) {
         _verifyPhase = true;
         continue;
@@ -569,6 +587,8 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
       if (std::memcmp(_rx, _sourceBuffer + offset, n) == 0) {
         _result.bytesSkipped += n;
         _result.bytesCompleted += n;
+        if (_result.bytesSkipped == _result.bytesRequested)
+          _result.writeStatus = Status::Ok(); // Every chunk matched, also if the deadline ends the job now.
       } else _updateCompared = true;
       continue;
     }
@@ -594,10 +614,11 @@ Status EEPROM24Cxx::poll(uint32_t nowMs, size_t maxTransactions) {
         _writePending = true;
         _pendingLength = commit == WriteCommit::ACCEPTED ? n : 0;
         _writeAddress = busAddress;
-        const uint32_t t = _config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs;
-        // Without a clock hook, nowMs precedes every callback in this poll, including the write.
-        const uint32_t callbackAllowance = _config.nowMs ? 0U : static_cast<uint32_t>(calls) * _config.i2cTimeoutMs;
-        _writeReadyAt = nowMs + t + cmd::TIMER_QUANTIZATION_MARGIN_MS + callbackAllowance;
+        _writeWaitMs = (_config.writeCycleMs ? _config.writeCycleMs : _geometry.writeCycleMs) +
+            cmd::TIMER_QUANTIZATION_MARGIN_MS;
+        _writeStartedAt = nowMs;
+        _writeTimed = _config.nowMs != nullptr; // Without a clock nowMs is older than the write.
+        _writeElapsed = false;
         _result.state = TransferState::WAITING_WRITE_CYCLE;
         if (s.ok() && _config.variant == DeviceVariant::ZETTA_ZD24C02B) {
           _pendingPointer = address - address % _geometry.pageSizeBytes +

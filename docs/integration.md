@@ -52,11 +52,12 @@ longer than `Config::i2cTimeoutMs`. ESP-IDF also applies the timeout to every
 wait inside one call (bus lock, each chunk, completion). An ESP32 callback is
 therefore not strictly bounded by that value.
 
-Without a clock hook, the driver budgets `i2cTimeoutMs` for **each** callback
-in the current poll through the write. This protects the programming wait
-only if each callback actually returns within that bound. If a controller
-can exceed it, supply `Config::nowMs` as the examples do. The driver can then
-start the wait from the time observed after the write callback returns.
+With `Config::nowMs`, the driver starts the programming wait at the time that it
+reads after the write callback returns. Without a clock hook, it does not know
+when the write ended: the time given to `poll` is older than the write, and a
+task can be stopped for any time in between. The wait then starts with the next
+time given to `poll()` or `tick()` that differs from it. Supply the hook, as the
+examples do, for the shortest safe wait.
 
 Current-address access requires explicit `supportsCurrentAddressRead = true`.
 Then `i2cWriteRead` must also accept a null TX pointer with zero TX length and
@@ -128,10 +129,11 @@ A nonzero deadline requires `Config::nowMs`; admission rejects it without that
 hook. Deadlines are checked between callbacks, so an admitted callback can
 overrun the logical deadline by its own bounded timeout. A clockless owner can
 use a zero logical deadline and cancel at its own policy deadline. Pass monotonic
-wrapping uint32_t milliseconds; adjacent timestamps must not jump by 2^31 ms or
-more. The clock hook must use the same domain as `poll`/`tick`. Without the hook,
-write waits conservatively include callback timeout bounds so a pre-transfer
-timestamp cannot release a programming barrier too soon.
+wrapping uint32_t milliseconds. The clock hook must use the same domain as
+`poll`/`tick`. A deadline or programming wait that has expired stays expired,
+whatever time comes later. The driver sees the expiry if the next `poll()` or
+`tick()` comes at most 49.7 days (4294907295 ms) after the start. A time up to
+60 s older than the start counts as zero elapsed time.
 
 Clockless owners can also call `timeoutTransfer(requestId)` to retain a
 TIMED_OUT/TIMEOUT result instead of CANCELLED. This call performs no I2C and
@@ -140,7 +142,7 @@ preserves accepted bytes and the physical write-cycle barrier. The existing
 that does not need ID checks.
 
 STOP starts the physical programming cycle. The timed wait includes the
-configured maximum, a 1 ms margin and any clockless callback allowance.
+configured maximum and a 1 ms margin.
 An active write using ACK polling can finish earlier on ACK. Only an address
 NACK with zero transferred bytes from a probe that starts before the deadline
 counts as busy, also if the callback returns after it. A NACK from a probe that

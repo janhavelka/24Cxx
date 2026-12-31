@@ -47,7 +47,9 @@ struct SettingsSnapshot {
 
   /// Wrapping millisecond deadline for the timed write wait, meaningful only
   /// while writeCyclePending. An active ACK-polling write can finish earlier
-  /// on ACK and still requires an ACK if this deadline has passed.
+  /// on ACK and still requires an ACK if this deadline has passed. Without a
+  /// clock hook it is only the earliest possible value until the driver gets
+  /// its first time after the write.
   uint32_t writeReadyAtMs = 0;
   bool transferActive = false; ///< A transfer is ACTIVE or WAITING_WRITE_CYCLE.
   bool resultPending = false; ///< A terminal result awaits takeResult().
@@ -292,7 +294,9 @@ public:
   /// timeoutMs=0 disables the logical deadline; otherwise < 2^31 milliseconds
   /// and Config::nowMs is required. Deadlines start on first poll and are checked
   /// after callbacks; one callback may exceed the logical deadline by its own
-  /// bounded transport timeout. Clock samples must advance by < 2^31 ms.
+  /// bounded transport timeout. An expired deadline stays expired. The driver
+  /// sees it if the next poll() or tick() comes at most 49.7 days (4294907295 ms)
+  /// after the start. A time up to 60 s older than the start counts as zero.
   /// The same admission rules apply to every start* and request* method.
   /// @param address First memory address.
   /// @param data Destination buffer, borrowed until the transfer is terminal.
@@ -492,8 +496,9 @@ public:
   /// @brief Advance the admitted transfer by a bounded number of transactions.
   ///
   /// At most maxTransactions physical callbacks; no waiting/delays/retries.
-  /// The timed tWR wait includes a 1 ms rounding margin. Without a clock hook
-  /// it also includes the timeout of each callback through the write in this poll.
+  /// The timed tWR wait includes a 1 ms rounding margin and counts from the
+  /// clock reading after the write. Without a clock hook it counts from the next
+  /// time given to poll() or tick() that differs from the time of this poll.
   /// Optional address-only ACK polling may end that conservative wait sooner;
   /// it requires a final readiness ACK and fails on NACK from a probe that
   /// starts at/after the deadline, however late an earlier probe returned.
@@ -611,9 +616,13 @@ private:
   bool _started = false;
   uint32_t _startedAt = 0;
   uint32_t _timeoutMs = 0;
+  bool _deadlineExpired = false;
   uint32_t _nowMs = 0;
   bool _writePending = false;
-  uint32_t _writeReadyAt = 0;
+  bool _writeTimed = false;
+  bool _writeElapsed = false;
+  uint32_t _writeStartedAt = 0;
+  uint32_t _writeWaitMs = 0;
   uint8_t _writeAddress = 0;
   size_t _pendingLength = 0;
   bool _currentAddressKnown = false;
