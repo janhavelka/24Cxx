@@ -14,6 +14,14 @@ power-loss and other trials that still need separate hardware evidence.
 | `tools/hil_bench.py` | Longer bench runs: benchmark, fault procedures, mixed write/read soak and timeout sweep |
 | `tools/hil_flash.py` | Writes one image with esptool |
 
+The runner and the bench tool speak the console of release 1.1.1. They do not
+work with the console that the examples have now, and their next version comes
+later. To use them, build the examples of tag `v1.1.1`. Until then this guide
+has two kinds of commands: the sections of the two tools use the words of 1.1.1,
+the [manual procedures](hardware-validation.md#manual-scheduler-and-fault-procedures)
+and the [checklist](hardware-validation.md#bench-coverage) those of the
+[new console](../examples/README.md).
+
 Each tool needs an explicit port for live use and never guesses one. Live runs need
 `pyserial` in the host Python environment; flashing needs esptool. Close other
 serial monitors first.
@@ -193,43 +201,32 @@ The 8-hour bench soaks used the separate, programming `hil_bench.py soak` mode.
 
 ## USB and console settings
 
-| Example | Runtime console | Host control lines | Settings |
-| --- | --- | --- | --- |
-| Arduino S3 | Direct IDF USB Serial/JTAG driver, native USB connector | DTR=0, RTS=0 | USB mode 1, automatic CDC-on-boot disabled; 1024-byte RX/TX driver buffers; ROM and core log output on UART0 (GPIO43), see the [board notes](hardware-validation.md#bus-clock-timeout-and-board-notes) |
-| Arduino S2 | Explicitly initialized TinyUSB CDC, native USB connector | DTR=1, RTS=0 (`--dtr 1`) | USB mode 0, CDC-on-boot disabled; 1024-byte RX, zero TX wait, runtime USB reboot triggers disabled |
-| Native IDF S3 | Direct USB Serial/JTAG driver, native USB connector | DTR=0, RTS=0 | 1024-byte RX/TX driver buffers; primary and secondary SDK consoles disabled |
-| Native IDF S2 | UART0 via a USB-UART adapter, not the native USB connector | DTR=0, RTS=0 | 115200 8N1, no flow control; GPIO43 TX / GPIO44 RX by default, 1024-byte RX, direct FIFO TX |
+| Example | Port | Control lines of the PC |
+| --- | --- | --- |
+| Arduino and ESP-IDF on ESP32-S3 | USB Serial/JTAG at the USB pins of the chip | DTR=0, RTS=0 |
+| Arduino on ESP32-S2 | TinyUSB at the USB pins | DTR=1, RTS=0. It sends nothing without DTR |
+| ESP-IDF on ESP32-S2 | USB CDC of the ROM at the USB pins (UART0 up to 1.1.1) | DTR=0, RTS=0 |
 
-Override native S2 pins through `EEPROM24CXX_SERIAL_TX` and
-`EEPROM24CXX_SERIAL_RX` in `BoardConfig.h`/build defines. The native IDF defaults
-disable power management and tickless idle; the application does not enter sleep.
-Do not enable light/deep sleep during a connected USB qualification run. Existing
-generated sdkconfig files retain old choices: regenerate those generated files
-or set both SDK console channels to NONE. Build guards reject competing console
-owners. Arduino S2 no longer treats a 1200-baud/control-line sequence as a reboot
-request; subsequent flashing may require the board's manual BOOT/RESET sequence.
+`examples/common/testkit/testkit_port.h` opens the port. For ESP-IDF
+`sdkconfig.defaults` and `sdkconfig.defaults.<chip>` select it, for Arduino the
+define `ARDUINO_USB_CDC_ON_BOOT`. Existing generated sdkconfig files retain old
+choices, so delete them once. The native IDF defaults disable power management
+and tickless idle; the application does not enter sleep. Do not enable
+light/deep sleep during a connected USB qualification run.
 
-The shared output ring retains ordered data when the host pauses and records
-queue pressure. At an 8 KiB reserve threshold it pauses command intake and
-automatic bus scheduling, while tWR and whole-job deadlines still advance.
-Zero-wait driver calls keep output backpressure out of the EEPROM owner loop;
-`write-timeouts` counts episodes with at least one second without output progress.
-An SDK accepting bytes is not proof that the terminal received them: on
-2026-12-05, 64 bytes accepted by the S3 driver never reached the host (see
-[validation results](validation.md#soaks-at-400-khz)). Native S2 UART cannot
-detect whether the USB-UART host is present. S3 connection telemetry observes
-USB host activity, not whether a terminal has the port open. ESP-IDF's
-`usb_serial_jtag_is_connected()` can report a one-tick false disconnect after
-hours of uptime, so the S3 examples report `connected=0` only after it stays
-false for 250 ms (`examples/common/HostPresence.h`).
-
-TinyUSB and UART expose receive overflow events, which invalidate queued input
-before accepting another line. Native UART also treats a full event queue as
-possible loss and rechecks errors before submitting a line. S3's public USB driver exposes no RX overflow
-counter; `rx-loss-observable=no` reports that limitation explicitly. Zero reported
-overflow on that backend cannot establish zero RX loss. Send one bounded command
-at a time and wait for correlated completion; do not flood or paste batches of
-programming commands. The runner follows this rule.
+- The console never waits for the port. If the host takes nothing, output is
+  dropped and marked: people see `[E] output lost`, a program sees a gap in the
+  numbers of the records.
+- A program sends requests with a number and a checksum and gets records with
+  both. An SDK that accepts bytes is no proof that the terminal received them:
+  on 2026-12-05, 64 bytes accepted by the S3 driver never reached the host (see
+  [validation results](validation.md#soaks-at-400-khz)).
+- Input that may have a gap is dropped as a whole with one message. The USB
+  drivers do not tell a loss, so less than one free packet counts as one.
+- A line that is not finished within 30 s is dropped, and so is one that began
+  before the host went away. ESP-IDF's `usb_serial_jtag_is_connected()` can
+  report a false disconnect of one tick, so only 200 ms count. The S3 does not
+  see that a program closed the port.
 
 For a physical long-run qualification:
 
@@ -237,8 +234,8 @@ For a physical long-run qualification:
    port, and close every other serial monitor. Record the host's suspend and USB
    power-saving settings; keep it awake for the planned run. The runner does not
    modify OS power policy.
-2. Run a finite read-only campaign and inspect `console`, `heap`, `detect` and
-   `help tests`. Confirm the expected backend, geometry, bank ACKs and no loss.
+2. Run a finite read-only campaign and inspect `version`, `settings` and `scan`.
+   Confirm framework, board, layout, the address of each bank and no loss.
 3. Run a 24-hour read-only soak, then inspect baseline integrity, heap trend,
    latency, loss counters, resets, completed cycles and actual duration. Repeat
    on each intended framework/board, bus speed and hub/cable setup.
@@ -251,8 +248,8 @@ For a physical long-run qualification:
    tWR, then inspect contents before explicitly choosing restoration. Do not
    interpret a surviving USB session as power-loss or endurance qualification.
 
-The transport choices were checked against the installed Arduino 3.3.11 and IDF
-sources, including the [IDF USB driver contract](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_usb_serial_jtag/include/driver/usb_serial_jtag.h)
+The shared port was checked against the Arduino 3.3.11 and IDF sources,
+including the [IDF USB driver contract](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_driver_usb_serial_jtag/include/driver/usb_serial_jtag.h)
 and [SDK console configuration](https://github.com/espressif/esp-idf/blob/v5.5.5/components/esp_system/Kconfig).
 
 ## Manual scheduler and fault procedures
@@ -261,27 +258,26 @@ Run these on the same disposable region with an external backup. Capture
 terminal results and physical bus traces together; these deliberately failing
 procedures are separate from the runner's successful campaign.
 `tools/hil_bench.py procedures` automates the scheduler and recovery checks
-on a working bus. The `bench` mode also exercises the Zetta pointer wrap
+on a working bus with the console of 1.1.1. The `bench` mode also exercises the Zetta pointer wrap
 when the entire chip is authorized for programming. WP, disconnects, injected
 faults and recovery from stuck lines require separate trials. Neither mode
 captures bus traces.
 
 | Procedure | Commands/actions | Required observation |
 | --- | --- | --- |
-| Admission and one-step scheduling | `job auto 0`, `xfer_reset`, `read 0 16`, `job step 0`, `xfer_assert 0`, `job step 1`, `job`, then `job auto 1` | Admission/zero-budget step issue no transaction; each positive step issues at most one. The final session ID matches admission. |
-| Physical write wait after cancellation | Start a confirmed scratch suite with automatic polling off; step through the backup and first program transaction, then `job cancel` | No later programming is scheduled. Scratch backup remains; pending tWR still blocks new bus work until settled. Then explicitly `restore confirm` and resume polling. |
-| Owner timeout and full-command deadline | `deadline 1`, `job auto 0`, admit a read, allow time to pass; later restore `deadline 0`/`job auto 1`. Also exercise `job timeout` during a scratch program | CLI reports TIMED_OUT, with separate physical transfer evidence. No implicit replay/restoration; retain backup after possible writes. A callback exceeding the deadline cannot be interrupted. |
-| Timed fallback and chunk limits | While idle: `end`, `ackpoll 0`, `limits 4 3`, `writecycle 10`, `begin`; run a confirmed scratch suite | No address-only ACK polling; page and small transport boundaries remain respected. Wait is at least the configured tWR. Restore intended limits/preset/ACK selection while ended. |
-| Hardware WP | Assert `wp 1` where wired, read a scratch byte, then `wverify` a different value | Acknowledgement may succeed; readback reports VERIFY_MISMATCH and old contents remain. Reconcile actual bytes before making WP writable. Restore any changed bytes from external backup. |
-| Disconnect/partial transport fault | Disconnect/inject failure during a stepped read, page write and restoration in separate trials | Terminal failure preserves accepted/completed/verified counts and primary/restore status; no automatic write retry. Restore only after connection and observed state are understood. |
-| Equal update | Read a page, `xfer_reset`, issue `uverify` with exactly those bytes, then `xfer_stats` | Compared/skipped counts cover the range; physical write attempts are zero. Change one chunk and confirm only it programs. |
-| Pure current-address read | Addressed read to seed the pointer, then `current 1`; separately read the last Zetta byte then `current 1` | Pure SLA+R with no pointer prefix; exact Zetta array wrap, invalidation after `iface_reset`, and generic bank restrictions match the configured profile. `recover` is only a presence check; with an address-only probe it keeps a known pointer. |
-| Explicit interface recovery | `iface_reset` on idle, recoverable and stuck buses | Up to nine clocks, START then STOP, bounded failure and post-STOP settling; inspect the physical lines. |
+| Admission and one-step scheduling | `job read 0 16`, `status`, `stats`, `job step 1`, `stats`, then `job go` | The job alone sends nothing, each step at most the given number of transfers. The end line has the number of the request that started the job. |
+| Physical write wait after cancellation | `job write verify 0 11223344 confirm`, `job step 1`, then `job end cancel` and at once `status` and `read 0 4` | No later write. `status` shows `writing: yes`, the read waits for the end of the cycle. The end says `effect` as it was. |
+| Owner timeout and deadline | `job end timeout` during a job; `job limit 1`, `job read 0 256`, wait, `job step 1`; then `job limit 0` | TIMEOUT with the counts of the transfer so far. Nothing is repeated. A callback that takes longer cannot be interrupted. |
+| Timed fallback and chunk limits | `ackpoll off`, `limits 4 3`, `writecycle 10`, `init`, `test write 0 32 2 confirm`, then set the old values and `init` | `stats` shows no more probes; page and small transport limits hold. The wait is at least the write cycle. The test ends with `restored=yes`. |
+| Hardware WP | `wp on` where wired, then `wverify` with other bytes than those in the memory | The write may be acknowledged; the end is VERIFY_MISMATCH and the old bytes remain. |
+| Disconnect/partial transport fault | Disconnect or inject a failure during `job step`, `write` and `test write` in separate trials | The end keeps the counts and says `at` and `stored`; nothing is written again. A test that cannot put its bytes back says `cleanup`, and `restore confirm` does it later. |
+| Equal update | `stats reset`, `uverify` with the bytes that are there, then `stats` | `writes=0` in the end line. Change one byte and only its page is written. |
+| Pure current-address read | `read 0 4`, `current 1`; then `read 255 1` and `current 1` on the Zetta; `forget pointer`, `current 1` | A read without a pointer write; the exact Zetta wraps at the end of the array. After `forget`, `busreset` and raw transfers the driver refuses it. |
+| Explicit interface recovery | `busreset confirm` on idle, recoverable and stuck buses | Up to nine clocks, START then STOP, bounded failure and one write cycle of waiting; inspect the physical lines. |
 
-`limits` can never exceed the original adapter capacities, and `writecycle`
-cannot shorten the geometry's required wait. GPIO pins and bus frequency are
-application configuration; `bus` reports them without reconfiguring the shared
-controller. Repeat a campaign after each intentional clock/adapter change.
+`writecycle` cannot shorten the wait of the layout. GPIO pins and bus frequency
+are build defines; `settings` shows them. Repeat a campaign after each
+intentional clock/adapter change.
 
 ## Bench tools
 
@@ -369,9 +365,9 @@ board, replace its `--after hard_reset` with `--after watchdog_reset`, as on
 
 The offline tests (`python -m unittest discover -s tools -p "test_*.py"`) cover
 argument checks, the programming guard and the parsers. With
-`EEPROM24CXX_CLI_HOST` set to a built `eeprom24cxx_cli_host`, they also run
-each mode against the host CLI and its modeled EEPROM; CTest sets it, so CI
-runs these flows. That is not hardware evidence.
+`EEPROM24CXX_CLI_HOST` set to the `eeprom24cxx_cli_host` of release 1.1.1, they
+also run each mode against that console and its modeled EEPROM. CTest skips
+these flows now, because this tree has no such program.
 
 ## Bus clock, timeout and board notes
 
@@ -421,23 +417,17 @@ Arduino S3 build at 400 kHz passed `timeout` 1, 2, 3 and 5, and the native IDF
 S3 build at 100 kHz passed 1, 2, 3, 5 and 10: each value 30 of 30 selftests, a
 read stress and a verified fill. The fix has not been retried at 1 MHz.
 
-The ESP32-S3 Arduino example now sends ROM printf output to UART0 (GPIO43)
-only, so Arduino core logs no longer interleave with CLI output on the USB
-Serial/JTAG console. It installs the ROM console as print channel 1, removes
-channel 2 and clears the S3 ROM `g_usb_print` flag, which ESP-IDF sets during
-startup and which makes the ROM copy its output to USB. Removing the channels
-alone was not enough: on the 2026-12-05 bench the absent-address test still
-printed `[E][esp32-hal-i2c-ng.c:372]` lines on USB until the flag was cleared,
-and none after. The same routing applies to early SDK logs and task-watchdog and
-brownout messages: use a USB-serial adapter on GPIO43 to see them. Panic output
-still reaches USB. SDK `ESP_LOG` output still uses the SDK console and could
-still appear on USB; Arduino already silences `i2c.master`.
+Error lines of the Arduino core, such as `[E][esp32-hal-i2c-ng.c:372]`, go
+through the ROM to USB and would stand inside the lines of the console. The
+examples compile them out with `CORE_DEBUG_LEVEL=0`, and the shared port
+switches the log lines of ESP-IDF off after the start. Early SDK lines and the
+output of a crash still reach the console port.
 
 A read from an absent address fails as I2C_ERROR, not I2C_NACK_ADDR, on both S3
 examples: ESP-IDF 5.5.5's `i2c_master_transmit_receive`, which Arduino-ESP32
 3.3.11 also uses, returns `ESP_ERR_INVALID_STATE` for a NACK as for a timeout.
-The native example reports it as detail 259. Probes and `begin` keep the NACK
-classification.
+Detail is the raw error: 259 from ESP-IDF 5.5, the code of Wire on Arduino.
+`probe`, `scan` and `init` can prove the NACK.
 
 If a board stays silent after flashing, reset it with the port open and read the
 ROM banner. `boot:0x0 (DOWNLOAD(USB/UART0))` after
@@ -459,9 +449,9 @@ python -m esptool --chip esp32s3 --port COM5 --after watchdog_reset write_flash 
 1. Confirm ZD24C02B-MAGMT marking/package, A0/A1/A2 straps, WP state and supply.
    Check pin assignments against the archived exact Zetta datasheet. Use correct
    pull-ups and board-specific SDA/SCL configuration.
-2. Build and flash the selected Arduino or native IDF CLI. Capture version,
-   help, model, settings, discover and health. Confirm startup leaves contents
-   unchanged against an independent programmer dump.
+2. Build and flash the selected Arduino or native IDF example. Capture
+   `version`, `help`, `settings`, `scan` and `status`. Confirm startup leaves
+   contents unchanged against an independent programmer dump.
 3. Read the full 256-byte device and validate pointer/repeated-START/STOP behavior
    with a logic analyzer. Probe all strapped addresses on separate test setups.
 4. On an explicitly disposable region, program known data starting near an 8-byte
@@ -481,25 +471,26 @@ python -m esptool --chip esp32s3 --port COM5 --after watchdog_reset write_flash 
 9. Seed the pointer with an addressed read, then use `current` and inspect a pure
    SLA+R transaction without a pointer write. Test the exact Zetta last-byte read
    wrap and page-write pointer behavior separately from generic profiles.
-10. On a disposable scratch region, run `rw_suite`, `xfer_demo`, `stress_mix`,
-    `randbench` and `typed_demo` using their documented `confirm` forms. Compare
-    pre/post dumps and CRC independently, inspect separate primary/restoration
-    results, then interrupt programming/restoration and exercise `restore confirm`.
-    Keep an external backup: the CLI's RAM backup does not survive reset/power loss.
-11. Issue an equal `update` and confirm zero physical writes using `xfer_stats` or
+10. On a disposable region, run `test write`, `test page` (on a part that has the
+    page), `put` and `get`. Compare dumps and CRC of before and after
+    independently, then cancel a test, disconnect the memory during one and use
+    `restore confirm`. Keep an external backup: the bytes that a test saves in
+    RAM do not survive a reset or power loss.
+11. Issue an equal `update` and confirm zero physical writes using `stats` or
     a logic analyzer. Change one bounded chunk and verify only that chunk programs.
     Repeat with WP high using `uverify` and observe separate comparison/readback
     evidence rather than interpreting an ACK as successful storage.
 12. Where the optional WP GPIO is wired, confirm startup asserts it before output
-    enable and `wp 0`/`wp 1` control the physical pin. Measure at least 1.2 us WP
+    enable and `wp off`/`wp on` control the physical pin. Measure at least 1.2 us WP
     setup/hold at <=400 kHz (0.6 us at 1 MHz); the examples request 5 us settling
-    on both sides of each GPIO change. Exercise `iface_reset` on idle, recoverable
+    on both sides of each GPIO change. Exercise `busreset` on idle, recoverable
     and stuck buses. Capture up to nine recovery clocks, SDA high with SCL high,
     START and the final STOP. Verify bounded failure, pointer invalidation and
     the post-STOP wait before subsequent I2C access on both frameworks.
 
 The table summarizes the December 4–5, 2026 serial sessions on the ESP32-S3
-bench board and the operator's December 8 identification notes.
+bench board and the operator's December 8 identification notes. It has the words
+of the console of that time.
 
 | Item | Covered | Still open |
 | --- | --- | --- |

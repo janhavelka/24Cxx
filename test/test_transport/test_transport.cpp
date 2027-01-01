@@ -69,54 +69,22 @@ static int adapter() {
   return 0;
 }
 
-struct WriteProtectPin {
-  uint32_t us = 0, changedAt = 0, enabledAt = 0;
-  bool level = false, enabled = false, protectedAtEnable = false;
-  bool stuckLow = false, failWrite = false, failEnable = false;
-  Status write(bool value) {
-    changedAt = us;
-    if (failWrite) return Status::Error(Err::INVALID_CONFIG, "Injected WP write failure");
-    level = value;
-    return Status::Ok();
-  }
-  Status enable() {
-    if (failEnable) return Status::Error(Err::INVALID_CONFIG, "Injected WP enable failure");
-    enabledAt = us; protectedAtEnable = level; enabled = true;
-    return Status::Ok();
-  }
-  bool high() const { return enabled && level && !stuckLow; }
-  void delayUs(uint32_t delay) { us += delay; }
-};
-
-int main() {
-  if (adapter()) return 1;
-
-  WriteProtectPin wp;
-  eeprom24cxx_cli::WriteProtectControl<WriteProtectPin> protection(wp);
-  bool observed = true;
-  CHECK(protection.read(observed).is(Err::NOT_INITIALIZED) && observed);
-  CHECK(protection.set(false).is(Err::NOT_INITIALIZED) && wp.us == 0);
-  CHECK(protection.initialize().ok());
-  CHECK(wp.protectedAtEnable && wp.enabledAt == wp.changedAt && wp.us - wp.changedAt >= 2);
-  CHECK(protection.read(observed).ok() && observed);
-  const uint32_t previousStop = wp.us;
-  CHECK(protection.set(false).ok());
-  CHECK(wp.changedAt - previousStop >= 2 && wp.us - wp.changedAt >= 2);
-  CHECK(protection.read(observed).ok() && !observed);
-  wp.stuckLow = true;
-  CHECK(protection.set(true).is(Err::INVALID_CONFIG));
-  CHECK(protection.initialize().is(Err::INVALID_CONFIG));
-  CHECK(protection.read(observed).is(Err::NOT_INITIALIZED));
-  wp.stuckLow = false; wp.failEnable = true;
-  CHECK(protection.initialize().is(Err::INVALID_CONFIG));
-  CHECK(protection.set(false).is(Err::NOT_INITIALIZED));
-  wp.failEnable = false; wp.failWrite = true;
-  CHECK(protection.initialize().is(Err::INVALID_CONFIG));
-  wp.failWrite = false;
-  CHECK(protection.initialize().ok());
-  wp.failWrite = true;
-  CHECK(protection.set(false).is(Err::INVALID_CONFIG));
-  CHECK(wp.us - wp.changedAt >= 2);
-  std::puts("[PASS] WP setup/hold");
+// ZD24C02B rev. 1.1 p. 13: WP setup and hold are 1.2 us each.
+static int protectPin() {
+  example::BoardProtectPin pin;
+  gpio.us = 100;
+  pin.begin(7);
+  CHECK(gpio.pin == 7 && gpio.outputs == 1 && !gpio.wasLowAsOutput && pin.isProtected());
+  CHECK(gpio.us - gpio.changedAt >= 2);
+  // The call may come right after a Stop, and a Start may follow it.
+  gpio.changedAt = gpio.us;
+  CHECK(pin.set(false) && !pin.isProtected() && gpio.heldBefore >= 2 && gpio.us - gpio.changedAt >= 2);
+  gpio.changedAt = gpio.us;
+  CHECK(pin.set(true) && pin.isProtected() && gpio.heldBefore >= 2 && gpio.us - gpio.changedAt >= 2);
+  gpio.isStuckLow = true;
+  CHECK(!pin.set(true) && !pin.isProtected());
+  std::puts("[PASS] write protect pin");
   return 0;
 }
+
+int main() { return adapter() || protectPin(); }

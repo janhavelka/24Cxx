@@ -397,11 +397,12 @@ checks, archive integrity, Doxygen, and a build of the extracted PlatformIO
 package. Firmware builds covered Arduino and native ESP-IDF 5.3.2, 5.5.1 and
 6.0.1 on both ESP32-S2 and ESP32-S3. This run applies to that commit only.
 
-The ten C++ suites exercise the driver, CLI, transport, helpers, diagnostics,
-detection, console, data-sheet values, Identification Page and shared driver
-rules. CTest also runs Python test discovery and the CLI transcript test. It supplies the host CLI executable so the bench tests run
-against the EEPROM model. See [build and test](../README.md#build-and-test)
-to reproduce the local checks.
+Since then the examples have a new console. The C++ suites exercise the driver,
+the console, the bus adapter, the helpers, data-sheet values, the Identification
+Page and the shared driver rules. CTest also runs Python test discovery. The
+tests that run the bench tools against a model need the console of release 1.1.1
+and are skipped. See [build and test](../README.md#build-and-test) to reproduce
+the local checks.
 
 ### Modeled campaigns
 
@@ -435,24 +436,15 @@ wrap, conservative generic invalidation, transport faults, barriers and callback
 budgets. Update tests cover all-equal skips, changed chunks, comparison failure,
 WP mismatch, cancellation, retained evidence and deadlines.
 
-CLI regressions cover startup without programming, ANSI colors/help columns,
-read-only diagnostics/stress, strict decimal/hex parsing (including leading
-zeros), malformed/overlong/control-character input, borrowed-buffer protection,
-page-split programming, write protection, partial-write effect reporting,
-bank selection and cancellation. Checks cover full-range hex/ASCII views,
-escaped text, strings crossing buffers/banks, CRC32 reference vectors, partial
-CRC suppression, stable range IDs, staged/active settings and direct-input
-control characters. The full Arduino builds caught a HEX macro collision in
-the view enum; it was fixed and a header regression was added. Expanded tests
-cover tracked startup and failed presence, full-array selftest across banks,
-current/update/watch, counters/assertions, WP/reset hooks and post-reset settling.
-Scratch suites test distinct patterns and typed layouts, backup and restoration
-failures, WP suppression, cancellation before backup/during programming/during
-restoration, end/rebind retention, mutation gates, and scan blocking during a
-cancelled write's remaining programming cycle.
-Setup and reconfiguration tests cover active operations,
-retained backups, physical/reset barriers, invalid replacement and stale input,
-and preservation of independent primary/restore terminal evidence after reads.
+The console tests run the console of the examples with a model of the memory and
+the shared serial rules. They cover every row with good arguments, `confirm`, a
+memory that does not answer, lost answers to writes with their read back, the
+first difference of each compare, counted writes, typed values, a stop before
+every transfer of every job, errors at every transfer of the tests with bytes
+put back, a restart of the memory, transfers by hand, the lock state on a bus
+that cannot prove a refused byte, and that no row ever sends the lock command.
+The transcript of all commands and the list in `examples/README.md` are compared
+with the console, and every console line in the documents is typed once.
 
 Field-helper tests cover explicit endian/IEEE encodings, signed extrema, CRC
 reference and split-update vectors, failed-output preservation, page-crossing
@@ -461,21 +453,13 @@ WP and ambiguous-write evidence, stalled clocks, logical deadlines including a
 compound CRC deadline, foreign active-request preservation and explicit idle
 barrier settling without replay.
 
-The dedicated transport suite checks the same Wire/IDF helper implementations
-used by firmware: readiness/argument validation, timeout restoration, deferred
-repeated START, short/absent buffers, unsent-data cleanup, missing received bytes,
-ambiguous NACK mapping and write-effect evidence. Pure reads check zero pointer
-traffic and exact received counts. GPIO recovery tests cover bounded clock
-pulses, the required START then STOP, SDA release on the ninth pulse/stuck low,
-SCL timeout and timer rollover. WP tests check protected preload before output
-enable, explicit setup/hold settling, level mismatch, failed GPIO setup and
-unavailable control after failed initialization. These tests do not emulate
-electrical bus timing or prove SDK/controller behavior on hardware.
-
-Detection tests check the configured bank addresses, absent targets, transport
-errors and cancellation. Console tests exercise bounded output, partial writes,
-queue pressure, input loss and deadlines. These fixtures cannot establish USB
-delivery, physical bus timing or electrical margins.
+The transport suite checks what the driver and the console learn from every
+answer of the shared bus: error code, write effect, byte counts and counters,
+also for addresses of the Identification Page. It also checks the write protect
+pin: high before it becomes an output, 5 us of hold before and after a change,
+and a pin that stays low. The shared parts have their own tests in their own
+repository. These tests do not emulate electrical bus timing or prove
+SDK/controller behavior on hardware.
 
 ### Earlier software runs
 

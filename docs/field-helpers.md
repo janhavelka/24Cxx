@@ -6,26 +6,26 @@ The following covers every documented function of that chip and of the parts wit
 a preset. Page references are PDF pages of the ZD24C02B where no other part is
 named, not the inconsistent printed labels.
 
-| Chip function | Library/API support | Shared example CLI |
+| Chip function | Library/API support | Console of the examples |
 | --- | --- | --- |
-| Byte, partial-page and page writes (pp. 7-8) | `startWrite`/`requestWrite`/`requestVerifiedWrite`, `startFill`/`requestFill`/`requestVerifiedFill`, `startUpdate`/`requestUpdate`, page/bank/transport splitting; blocking `writeByte`, `writeOnce`, `write`, `fill`, `update` | `write`, `writebyte`, `wverify`, `fill`, `fillverify`, `update`, `uverify`, explicit scratch tests |
-| ACK polling after STOP (p. 8) | Optional address-only probe; bounded write-cycle state and conservative timed fallback | All programming commands use the driver scheduler; `ackpoll`, `writecycle`, `job step` expose both paths |
-| Random and sequential reads (pp. 9-10) | `startRead`/`requestRead`, `startVerify`/`requestVerify`; synchronous `readByte`, `readOnce`, `read` | `read`/`dump`, `readbyte`, `text`, `strings`, `crc`, `verify`, `watch`, full-array `selftest` |
-| Current-address reads (p. 9) | `startCurrentRead`/`requestCurrentRead`, `readCurrentAddress`; explicit transport capability and known pointer required | `current`/`cur` after seeding a known pointer |
-| Identification Page, read and write (ZD24C32A pp. 7, 9; M24M01-D pp. 17, 20) | `startReadIdentificationPage`/`requestReadIdentificationPage`, `startWriteIdentificationPage`/`requestWriteIdentificationPage`; blocking `readIdentificationPage`, `writeIdentificationPage`, `writeVerifyIdentificationPage` | None yet |
-| Read-only unique ID (ZD24C32A pp. 1, 9) | `startReadUniqueId`/`requestReadUniqueId`; blocking `readUniqueId` | None yet |
-| Lock state of the Identification Page (M24M01-D p. 21) | `startReadIdentificationLock`/`requestReadIdentificationLock`; blocking `readIdentificationLock`. The Zetta sheets give no way to read it: UNSUPPORTED | None yet |
+| Byte, partial-page and page writes (pp. 7-8) | `startWrite`/`requestWrite`/`requestVerifiedWrite`, `startFill`/`requestFill`/`requestVerifiedFill`, `startUpdate`/`requestUpdate`, page/bank/transport splitting; blocking `writeByte`, `writeOnce`, `write`, `fill`, `update` | `write`, `write once`, `wverify`, `put`, `fill`, `fillverify`, `update`, `uverify`, `job write`, `job fill`, `job update`, `raw write`, `test write` |
+| ACK polling after STOP (p. 8) | Optional address-only probe; bounded write-cycle state and conservative timed fallback | All writing commands, `ready`; `ackpoll`, `writecycle` and `job step` show both ways |
+| Random and sequential reads (pp. 9-10) | `startRead`/`requestRead`, `startVerify`/`requestVerify`; synchronous `readByte`, `readOnce`, `read` | `read`, `read once`, `sync read`, `sync once`, `sync byte`, `text`, `crc`, `verify`, `get`, `job read`, `job verify`, `raw read`, `selftest`, `stress` |
+| Current-address reads (p. 9) | `startCurrentRead`/`requestCurrentRead`, `readCurrentAddress`; explicit transport capability and known pointer required | `current`, `sync current` and `job current` after a read; `raw current`; `forget pointer` |
+| Identification Page, read and write (ZD24C32A pp. 7, 9; M24M01-D pp. 17, 20) | `startReadIdentificationPage`/`requestReadIdentificationPage`, `startWriteIdentificationPage`/`requestWriteIdentificationPage`; blocking `readIdentificationPage`, `writeIdentificationPage`, `writeVerifyIdentificationPage` | `page read`, `page write`, `page wverify`, `job pageread`, `job pagewrite`, `test page` |
+| Read-only unique ID (ZD24C32A pp. 1, 9) | `startReadUniqueId`/`requestReadUniqueId`; blocking `readUniqueId` | `uid`, `job uid` |
+| Lock state of the Identification Page (M24M01-D p. 21) | `startReadIdentificationLock`/`requestReadIdentificationLock`; blocking `readIdentificationLock`. The Zetta sheets give no way to read it: UNSUPPORTED | `page state`, `job state`. A locked page stays UNKNOWN on an ESP32 |
 | Permanent lock of the Identification Page (ZD24C32A p. 9; M24M01-D p. 17) | `startLockIdentificationPagePermanently`/`requestLockIdentificationPagePermanently`; blocking `lockIdentificationPagePermanently` | Never here, see [its own example](field-helpers.md#example-for-the-permanent-lock) |
 | Identification Page as an ordering option (ZD24C64A) | No call: the sheet names the option, but gives no command for it | None |
-| Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling. Readback detects differing contents but cannot identify WP as the cause. | Optional `wp`, `wp 0`, `wp 1` with a configured GPIO that starts high |
-| Standby (p. 4) | Automatic after STOP/programming; no software sleep instruction | No extra command is needed |
-| Protocol recovery (p. 4) | Up to nine clocks, SDA high with SCL high, then START; application adds STOP to return idle and invalidates the pointer | Explicit `iface_reset`, followed by a conservative programming wait |
-| Address pins and bus rate (pp. 2, 6, 13) | Validated base address and geometry; application configures bus clock | `init [address]`, `bus`, model/settings diagnostics; board clock configuration |
+| Hardware write protection (pp. 2-3, 13) | Application GPIO policy and explicit setup/hold settling. Readback detects differing contents but cannot identify WP as the cause. | `wp`, `wp on`, `wp off` with a configured GPIO that starts high |
+| Standby (p. 4) | Automatic after STOP/programming; no software sleep instruction | No command is needed |
+| Protocol recovery (p. 4) | Up to nine clocks, SDA high with SCL high, then START; application adds STOP to return idle and invalidates the pointer | `busreset`, also at the start. A write cycle is waited after it |
+| Address pins and bus rate (pp. 2, 6, 13) | Validated base address and geometry; application configures bus clock | `addr`, `model`, `layout`, `init`, `scan`, `settings`; clock in `BoardConfig.h` |
 
 On hardware, the 2026-12-04 and 2026-12-05 bench sessions exercised byte and
 page writes, ACK polling, random, sequential and current-address reads
-(including the array wrap and the page-write pointer) and `iface_reset` on an
-idle bus, using serial evidence only. WP, standby, electrical timing and
+(including the array wrap and the page-write pointer) and a bus reset on an
+idle bus, using serial evidence only and the console of that time. WP, standby, electrical timing and
 recovery of a stuck bus remain untested; see
 [validation results](validation.md).
 
@@ -37,8 +37,7 @@ its identity or geometry.
 
 The shared ESP32 examples wait 5 us before and after WP changes, covering the
 datasheet's 1.2 us setup/hold requirement at up to 400 kHz and 0.6 us at 1 MHz.
-WP changes are admitted only while transfers and programming waits are idle.
-Failed WP initialization leaves that control unavailable. Both frameworks use
+`wp` reads the level of the pin back. Both frameworks use
 the same bus reset from `examples/common/testkit/testkit_i2c.h`: up to nine
 clocks while a chip holds SDA low, then START and STOP, then a new start of the
 I2C driver. A reset can end a write that was cut off, so the console waits a
@@ -47,10 +46,7 @@ write cycle afterwards.
 The [detailed audit](audit-2026-09-26.md#datasheet-and-structure-recheck) records
 the remaining electrical limits and inconsistencies checked against the source.
 The [CLI comparison](library-comparison.md#cli-and-procedure-audit-2026-10-11)
-maps the sibling libraries' procedures to this EEPROM. The shared CLI exercises
-cooperative ownership and all typed codecs, while the
-[hardware runner](hardware-validation.md#serial-qualification-runner) captures
-command evidence and checks restored bytes independently.
+maps the sibling libraries' procedures to the former console.
 
 ## Identification Page, unique ID and permanent lock
 

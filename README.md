@@ -18,8 +18,10 @@ An address ACK establishes neither identity nor capacity.
   [blocking and typed helpers](docs/field-helpers.md) for synchronous calls.
 - Track requests, cancellation, health and partial writes with fixed buffers.
   Readback verifies contents even when write protection can suppress a write.
-- Use the [shared example CLI](examples/README.md) on ESP32-S2 or ESP32-S3
-  with Arduino or native ESP-IDF. Startup and ordinary diagnostics are read-only.
+- Reach every function except the permanent lock from the
+  [diagnostic console](examples/README.md) on ESP32-S2 or ESP32-S3 with Arduino
+  or native ESP-IDF. It writes nothing at the start, and every command that
+  writes asks for the word `confirm`.
 
 ## Integration
 
@@ -92,17 +94,23 @@ writing an adapter. It also lists `Config` defaults and status codes.
 The [documentation index](docs/README.md) links to the API guides, test
 procedures and recorded results.
 
-## Example CLI and bench tools
+## Console and bench tools
 
-See the [CLI command reference](examples/README.md) for building, flashing and
-using the shared Arduino/native ESP-IDF diagnostic CLI. Start with
-`help quickstart`, `help detection` or `help tests`; `console` reports transport
-and loss telemetry. Arduino S2 serial sessions require DTR=1 (`--dtr 1` in the
-host tools).
+See the [console guide](examples/README.md) for building, flashing and all
+commands. Start with these lines, they write nothing:
+
+```console
+help
+scan
+settings
+status
+read 0 64
+```
 
 The [hardware procedure](docs/hardware-validation.md) covers the host tools
-available in a repository checkout. Preview the default read-only campaign
-without opening a serial port.
+available in a repository checkout. They speak the console of release 1.1.1 and
+do not work with the one above. Preview the default read-only campaign without
+opening a serial port.
 
 ```sh
 python tools/hil_runner.py --dry-run --model zetta --address 0x50 --out build-hil
@@ -117,7 +125,7 @@ python tools/hil_runner.py --dry-run --model zetta --address 0x50 --out build-hi
 Both qualification tools require `--allow-write`, `--scratch-address` and
 `--scratch-length` before programming EEPROM. Use a disposable range and keep
 an independent backup. Scratch tests consume endurance even when restoration
-succeeds. The CLI's RAM backup is lost on reset.
+succeeds. The backup of the console in RAM is lost on reset.
 
 ## Build and test
 
@@ -133,9 +141,9 @@ python tools/check_reference_archive.py
 ```
 
 Host tests require Python 3.10 or newer and use only its standard library.
-CTest also runs the Python tool tests and a CLI transcript test against the
-`eeprom24cxx_cli_host` build of the shared CLI and a modeled EEPROM. The live
-serial tools separately require `pyserial`; `tools/hil_flash.py` needs esptool.
+CTest also runs the Python tool tests and the console of the examples with a
+model of the memory. The live serial tools separately require `pyserial`;
+`tools/hil_flash.py` needs esptool.
 On Windows use Ninja (`-G Ninja`) or MinGW Makefiles. The existing VS Code-managed
 PlatformIO installation is used through the repository wrapper:
 
@@ -175,9 +183,11 @@ predefine. Build metadata reads `unknown` unless the build defines it. The root
 PlatformIO environments run the same script as `pre:` and `post:` extra
 scripts, and the `examples/esp_idf/basic` PlatformIO project runs it through
 its `version_metadata.py`; both add the build time and commit to project
-sources only, so repeat builds reuse the compiled framework. CMake, `idf.py`
-and builds from an exported package default to `unknown` for this metadata.
-The CLI `version` command prints `VERSION_FULL`.
+sources only, so repeat builds reuse the compiled framework. The example built
+with `idf.py` gets the commit from the same script. CMake and builds from an
+exported package default to `unknown` for this metadata, and so does the state
+if Git gives no answer. The console shows version, commit and state with
+`version`.
 
 ## References and evidence
 

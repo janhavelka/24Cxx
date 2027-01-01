@@ -313,7 +313,7 @@ clear. Select the exact layout or provide validated custom geometry.
 
 ### Presets and custom geometry
 
-| `DeviceVariant` | CLI `model` | Bytes | Page | Pointer bytes | Bank bits (shift) | Legal base addresses |
+| `DeviceVariant` | Console `model` | Bytes | Page | Pointer bytes | Bank bits (shift) | Legal base addresses |
 | --- | --- | ---: | ---: | ---: | --- | --- |
 | `ZETTA_ZD24C02B` (default) | `zetta` | 256 | 8 | 1 | none | 0x50..0x57 |
 | `C01` | `24c01` | 128 | 8 | 1 | none | 0x50..0x57 |
@@ -328,12 +328,12 @@ clear. Select the exact layout or provide validated custom geometry.
 | `C512` | `24c512` | 65,536 | 128 | 2 | none | 0x50..0x57 |
 | `MICROCHIP_24LC1025` | `24lc1025` | 131,072 | 128 | 2 | 1 (2) | 0x50..0x53 |
 | `ST_M24M01` | `m24m01` | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
-| `ZETTA_ZD24C32A` | none yet | 4,096 | 32 | 2 | none | 0x50..0x57 |
-| `ZETTA_ZD24C128A` | none yet | 16,384 | 64 | 2 | none | 0x50..0x57 |
-| `ZETTA_ZD24C256A` | none yet | 32,768 | 64 | 2 | none | 0x50..0x57 |
-| `ZETTA_ZD24C512A` | none yet | 65,536 | 128 | 2 | none | 0x50..0x57 |
-| `ZETTA_ZD24C1MA` | none yet | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
-| `ST_M24M01_D` | none yet | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
+| `ZETTA_ZD24C32A` | `zd24c32a` | 4,096 | 32 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C128A` | `zd24c128a` | 16,384 | 64 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C256A` | `zd24c256a` | 32,768 | 64 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C512A` | `zd24c512a` | 65,536 | 128 | 2 | none | 0x50..0x57 |
+| `ZETTA_ZD24C1MA` | `zd24c1ma` | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
+| `ST_M24M01_D` | `m24m01d` | 131,072 | 256 | 2 | 1 (0) | 0x50, 0x52, 0x54, 0x56 |
 
 The last six add the [Identification Page](field-helpers.md#identification-page-unique-id-and-permanent-lock)
 to the layout of `C32`, `C128`, `C256`, `C512` and `ST_M24M01`. Every preset uses
@@ -342,8 +342,8 @@ fitted part needs longer. A smaller preset page remains safe on a part whose pag
 divides (for example the 8-byte `C02` page on a 16-byte-page 24C02), at the cost
 of more write cycles. `C02` has the Zetta geometry but uses the generic pointer
 tracking described in the [field helper guide](field-helpers.md#current-address-reads).
-The CLI `variants` command lists the presets and legal bases. The `model`
-command without an argument also prints staged and active settings.
+The console of the examples takes these names with `model`, and `settings` shows
+the prepared layout and the one in use.
 
 For other confirmed layouts, set `variant = DeviceVariant::CUSTOM` and fill
 `Config::customGeometry`. `bind()` accepts it only when capacity and page size
@@ -364,14 +364,11 @@ without placing pins, allocation or platform delays in the core.
 
 The repository is named `24Cxx`; its package, namespace and public include
 directory are `EEPROM24Cxx`. Keep the dependency exact-pinned behind the firmware's
-I2C module. Use the cooperative driver from `I2cTask`; the example CLI and
+I2C module. Use the cooperative driver from `I2cTask`; the example console and
 `BlockingMemory` facade are optional and need not enter the firmware adapter.
-The example console follows FieldCore's direct-driver and bounded-output pattern,
-but it is a standalone console owner. Keep FieldCore's existing `SerialCli` in
+The example console owns its serial port. Keep FieldCore's existing `SerialCli` in
 charge when integrating; do not install another USB driver or copy standalone
-USB/UART initialization into the EEPROM module. The neutral CLI can receive
-application output/backpressure hooks without introducing console policy into
-the memory driver.
+USB/UART initialization into the EEPROM module.
 
 For multiplexed heads, keep one driver and stable request buffers per physical
 EEPROM. Select and validate the route before each physical callback, including
@@ -413,10 +410,8 @@ post-recovery write-cycle wait even on failure. Ordinary `recover()` is still
 only a presence check; GPIO recovery is an explicit application operation.
 
 The Arduino and native ESP-IDF examples own their bus and adapt errors to the
-same typed transport. One loop/task alone runs the CLI, driver and bounded console
-polling. A fixed output queue preserves partial writes; output pressure pauses
-new command intake and automatic I2C scheduling, while passive tWR and command
-deadlines still advance. Neither adapter creates a second owner of the chip.
+same typed transport in `examples/common/MemoryBus.h`. One loop/task alone runs
+the console and the driver. Neither adapter creates a second owner of the chip.
 
 The Wire example requires Arduino-ESP32 3.3.11 or newer and explicitly reserves
 its controller for each complete callback: Wire mutex acquisition is not bounded

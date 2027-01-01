@@ -1,434 +1,311 @@
-# Diagnostic examples
+# Diagnostic console
 
-Both frameworks run `common/Eeprom24CxxCli.cpp`. Commands, aliases, help layout,
-ANSI colors, parsers and operation results are identical. The application owns
-the bus; the core sees only typed callbacks. Configure SDA/SCL and speed in
-`common/BoardConfig.h` or its documented build defines before connecting hardware.
+`common/Eeprom24CxxConsole.cpp` is the console of both examples:
+`01_basic_bringup_cli` for Arduino and `esp_idf/basic` for native ESP-IDF. It
+reaches every function of the driver and of the memory, except the permanent
+lock of the Identification Page, which has [its own example](../docs/field-helpers.md#example-for-the-permanent-lock).
 
-The default model is Zetta ZD24C02B at strap address 0x50. Startup runs the same
-tracked `begin` presence check as explicit initialization, then prints health,
-help and the prompt without programming memory. A failed presence check retains
-the binding and reports degraded health. An ACK cannot identify the manufacturer,
-capacity or geometry, and several addresses may be banks of one EEPROM.
+The rules of all commands, the serial ports and the I2C bus come from
+`common/testkit`, a copy of the shared parts of the THYMOS device libraries.
+Do not change it here, `python tools/testkit/check_copy.py` finds that.
 
-Applications reusing a CLI instance cannot replace its setup while work,
-programming/reset settling or a scratch backup still owns the old context.
-Invalid replacement configuration preserves the current target and callbacks.
-A successful idle replacement clears partial console input and stale results.
+## Build and flash
 
-## Build
-
-From the repository root, with the existing managed PlatformIO installation:
+From the repository root, with the managed PlatformIO installation:
 
 ```powershell
 .\scripts\pio.cmd run -e esp32s3dev -e esp32s2dev
 .\scripts\pio.cmd run --project-dir examples/esp_idf/basic -e esp32s3 -e esp32s2
+.\scripts\pio.cmd run -e esp32s3dev -t upload --upload-port COM5
 ```
 
-The first command builds Arduino examples; the second builds native ESP-IDF.
-Both configurations use a 4 MB firmware flash layout. The Arduino example
-requires Arduino-ESP32 3.3.11 or newer (the pinned pioarduino platform provides
-it). With ESP-IDF 5.5.5 or newer, run `idf.py` from the repository root.
+With ESP-IDF 5.5.5 or newer:
 
 ```sh
 idf.py -C examples/esp_idf/basic set-target esp32s3 build
+idf.py -C examples/esp_idf/basic -p COM5 flash
 ```
 
-Both PlatformIO projects run `scripts/generate_version.py`: the root as `pre:`
-and `post:` extra scripts, `examples/esp_idf/basic` through its
-`version_metadata.py`. `version` then reports the library version, commit and
-build time, and only project sources are recompiled when that metadata changes.
-The native IDF example built with `idf.py`, or from a package copy without
-`scripts/`, reports the commit and build time as `unknown`. Both projects take
-the platform version from the shared `platformio-pins.ini`.
+Arduino needs core 3.3.11 or newer. Pins and speed are build defines in
+[`common/BoardConfig.h`](common/BoardConfig.h):
 
-Bus pins, clock, timeout, WP pin and the native S2 UART pins are build defines
-in `common/BoardConfig.h` (`EEPROM24CXX_I2C_SDA`, default GPIO8;
-`EEPROM24CXX_I2C_SCL`, GPIO9; `EEPROM24CXX_I2C_FREQUENCY_HZ`, 100000;
-`EEPROM24CXX_I2C_TIMEOUT_MS`, 50; `EEPROM24CXX_WP_PIN`, -1 for none;
-`EEPROM24CXX_SERIAL_TX`/`_RX`, GPIO43/44). Select a clock that every device on
-the bus supports.
+| Define | Default | Meaning |
+| --- | --- | --- |
+| `EEPROM24CXX_I2C_SDA`, `EEPROM24CXX_I2C_SCL` | 8, 9 | GPIO of the bus |
+| `EEPROM24CXX_I2C_FREQUENCY_HZ` | 100000 | Clock that every device on the bus can take, Arduino at most 1 MHz |
+| `EEPROM24CXX_I2C_TIMEOUT_MS` | 50 | Limit of one transfer |
+| `EEPROM24CXX_WP_PIN` | -1 | GPIO at the write protect pin, -1 for none. It starts high, so writes need `wp off` |
 
-Both use 115200 baud where applicable. S3 uses direct USB Serial/JTAG, Arduino
-S2 uses TinyUSB CDC, and native S2 uses UART0 through a USB-UART adapter.
-Arduino S2 requires DTR asserted; the other examples default to DTR/RTS
-deasserted. See the
-[USB settings and long-run procedure](../docs/hardware-validation.md#usb-and-console-settings)
-before opening a port. Existing native build directories must regenerate their
-generated sdkconfig when changing the console defaults.
+`version` shows the commit in builds of a checkout. An unpacked package says
+`unknown`.
 
-On the ESP32-S3 Arduino example, ROM printf output, which carries Arduino core
-logs such as `[E][esp32-hal-i2c-ng.c:...]`, early SDK logs and watchdog or
-brownout messages, goes to UART0 TX (GPIO43), not to the USB console. Attach a
-USB-serial adapter to GPIO43 to see it. Panic output still reaches USB, and SDK
-`ESP_LOG` output still uses the SDK console.
+## Serial port
 
-The Arduino loop is the only owner of Wire and the driver. In native IDF,
-`app_main` alone owns the driver, I2C and console polling.
-IDF pre-creates handles for 0x50 through 0x57 so bank-address changes do not
-allocate during transfers. No Arduino compatibility layer is involved.
+All examples use the USB port of the chip. The end of a line is LF. RTS stays off.
 
-Both adapters provide the driver's clock hook and the CLI platform clock in
-the same domain. Every CLI tick performs at most one core transaction; scanning
-also checks one address per tick. Commands and buffers are fixed-size, malformed
-or overlong input is rejected, and active jobs retain their input buffers.
+| Example | Port | DTR |
+| --- | --- | --- |
+| Arduino and ESP-IDF on ESP32-S3 | USB Serial/JTAG | off |
+| Arduino on ESP32-S2 | TinyUSB | on, it sends nothing without it |
+| ESP-IDF on ESP32-S2 | USB CDC of the ROM | off |
 
-To try commands without hardware, the CTest build (`-DEEPROM24CXX_BUILD_TESTS=ON`)
-produces `eeprom24cxx_cli_host`, which runs this CLI from standard input against
-a modeled EEPROM. It is a test fixture; its results are not hardware evidence.
+For a USB to UART bridge build with `ARDUINO_USB_CDC_ON_BOOT=0`, or select UART0
+in `menuconfig` (channel for console output). Then DTR stays off too.
+A build folder of an older version keeps its old `sdkconfig`, delete it once.
 
-## Flash
+## First session
 
-Flash with PlatformIO, for example
-`.\scripts\pio.cmd run -e esp32s3dev -t upload --upload-port COM5`, or with
-`idf.py -C examples/esp_idf/basic -p COM5 flash`. The repository's
-`tools/hil_flash.py` writes an image with esptool on an explicit port. If a
-board stays silent after flashing and its ROM banner shows
-`boot:0x0 (DOWNLOAD(USB/UART0))`, the USB reset entered download mode; flash
-again with esptool's `--after watchdog_reset`. Arduino S2 disables USB reboot
-requests at runtime, so reflashing it may need the board's manual BOOT/RESET
-sequence. See the
-[board notes](../docs/hardware-validation.md#bus-clock-timeout-and-board-notes).
+The start frees the bus, then binds the settings for a Zetta ZD24C02B at 0x50 and
+looks for it. It writes nothing. A 24Cxx has no identity to read, so say which
+model is there:
 
-## Read-only session
-
-```text
-help
-color off
-model
-settings
-discover
-read 0 32
-dump 240 16
-text 0 64
-strings
-crc 0 256
-health
-selftest
-stress 20
-stop
-```
-
-`read`/`dump`/`hexdump` print a hex+ASCII view, default 16 bytes. `text` prints
-escaped ASCII, default 64 bytes, so EEPROM contents cannot inject terminal escape
-sequences. Both accept any nonempty range within the configured capacity.
-`readbyte <addr>` reads exactly one byte. `verify <addr> <byte...>` reads back
-1..32 bytes and compares them with the given values; it never writes.
-`strings [addr N [minLen]]` finds printable ASCII runs, including those crossing
-bank or buffer boundaries; no arguments scans the whole configured chip. The
-minimum length defaults to 4 and accepts 1..64. `crc <addr> <N>` computes
-CRC32/ISO-HDLC (reflected polynomial `0xEDB88320`, initial/final XOR `0xFFFFFFFF`).
-Cancelled or failed CRC jobs never report a full-range checksum.
-
-These views use a fixed 256-byte buffer and advance with at most one physical
-transaction per tick. Admission is bus-silent; `progress` shows completed bytes
-across the entire requested range, and `stop`/`cancel` can interrupt the work
-between transactions. Failed reads expose only the successfully completed prefix.
-Other commands that access the bus are rejected while a view is active; cached
-diagnostics remain available.
-
-`selftest`/`selfcheck` read the entire configured address range, crossing every
-configured page/bank boundary, and report geometry, completed bytes, CRC32 and
-health. The report is compact; it does not dump the entire chip. A PASS
-demonstrates access only, without identifying the chip, proving capacity or
-address uniqueness, testing WP or exercising programming. `stress [N [interval_ms]]`
-performs 1..10000 read-only rounds, default 100. Each round reads the same
-up-to-16-byte window twice and compares the bytes, then advances across the
-configured array and wraps. The interval is 1..60000 ms, default 10, measured
-after completion. `verbose on` prints every stress round's transfer report and
-lists absent scan addresses. Failures are always
-reported and count toward the finite limit; a mismatch fails the CLI session
-without rewriting the successful physical read evidence. Paired equality cannot
-prove the original contents or detect consistent aliasing; the host runner
-compares against its saved baseline. These diagnostics never consume endurance.
-
-Stress and watch emit a `Repeat:` summary every five seconds and at completion:
-target/completed/OK/failed rounds, successfully read bytes, elapsed time, minimum
-and maximum round latency, next address and interval. Stress byte counts include
-both reads. Cancellation reports only completed rounds and retains partial byte
-evidence. Finished CLI jobs retain their final elapsed time.
-
-`watch <addr> <len> [N [interval_ms]]` repeatedly reads a selected 1..256-byte
-region. Defaults are 20 rounds and 1000 ms between completions and the next
-round; limits are 1..10000 rounds and 1..60000 ms. Every watch round prints its
-data. `stop` cancels watch and stress without performing bus traffic.
-
-`current`/`cur [N]` perform a true current-address read, with no address-pointer
-prefix. The default length is one, maximum 256. An addressed read must first
-establish a known pointer, and the requested range must remain in its current
-bank. The transport must explicitly support this operation. Bind, bus recovery
-and uncertain pointer effects invalidate knowledge; the CLI never guesses a
-pointer from a presence ACK. `settings` reports pointer support/knowledge.
-
-`settings`, `health`, `progress`, `diag`, `variants`, `size`, `console` and version/help
-commands do not touch I2C. `heap` reports application heap telemetry when the
-adapter provides it; both ESP32 adapters do. Scans and explicit probe affect
-adapter counters separately from tracked health. Health prints binding
-separately from READY/DEGRADED/OFFLINE: a bound driver permits explicit I/O even
-after transport errors. `diag` is a cached report; it does not run a selftest.
-
-Change the model/strap address while ended, then bind or begin again:
-
-```text
-end
-model zetta
+```console
+scan
+model 24c256
 addr 0x50
-begin
+init
+status
+read 0 64
+selftest
 ```
 
-`model`/`variants` list supported profiles with their capacity, page size,
-pointer width, bank mapping and write time. `size` reports configured capacity.
-Selecting a name does not validate
-physical identity. The base address must leave the selected model's bank bits
-clear. Use the core's custom geometry API for other confirmed layouts.
-`settings` distinguishes staged geometry from the active binding and includes
-transport limits, ACK-poll availability, clock availability and the offline
-threshold. `addr`, `model`, `timeout`, `offline`, `limits`, `writecycle` and
-`ackpoll` without arguments print the cached settings (`model` also lists the
-profiles), even while an operation runs.
-`init [addr]`/`begin [addr]` optionally select a valid base address, bind and
-perform one tracked presence check. Invalid configurations preserve the previous
-binding. `offline [0..255]` stages the passive failure threshold while ended;
-zero disables OFFLINE. `geometry` and `timing` show cached settings and health,
-while `page [addr]` reports page number, offset, remaining page/bank bytes, encoded
-I2C slave address and pointer bytes. Profile lists include every legal base address.
+`model`, `layout`, `addr`, `timeout`, `limits`, `writecycle`, `offline`,
+`ackpoll`, `clockstep` and `pointer` only prepare settings. They take effect
+with `init`, or with `bind` without a transfer. `settings` shows both sets.
 
-`bus` shows the application's configured SDA, SCL, frequency and WP pin without
-touching I2C. These are configured values, not measured electrical properties.
-The clock is a build setting (`EEPROM24CXX_I2C_FREQUENCY_HZ`, default 100 kHz).
-Arduino Wire limits it to 1 MHz. See
-[bus clock, timeout and board notes](../docs/hardware-validation.md#bus-clock-timeout-and-board-notes).
-While ended, `limits <tx> <rx>` can reduce transfer sizes up to the original
-adapter limits; TX includes the address-pointer bytes. `ackpoll 0` selects the
-conservative timed write wait, and `ackpoll 1` re-enables the supplied probe
-callback. It cannot create a probe capability that the adapter lacks.
-`writecycle <ms>` can extend the preset programming wait but cannot shorten it;
-zero restores the preset. The maximum explicit value is 1000 ms. These staged
-settings take effect at the next successful bind/begin and cannot change while
-a scratch backup needs restoration.
-
-`timeout` sets the driver's per-transaction timeout. The examples use the
-board's `EEPROM24CXX_I2C_TIMEOUT_MS` for `scan`, `discover`, `probe <addr>` and
-bus recovery. Both adapters round I2C timeouts up to whole RTOS ticks
-(`common/RtosTimeout.h`), because ESP-IDF counts ticks
-and would otherwise expire early. Each ESP-IDF wait may then last up to two
-ticks longer than requested: 1 ms ticks in the Arduino build, 10 ms in the
-native IDF example. One call can contain several such waits.
-`deadline <ms>` instead bounds an
-entire asynchronous CLI command, including all buffers, scratch stages and
-automatic restoration. It defaults to zero (disabled), accepts values below
-2^31 ms, requires a clock when enabled, and can change only while idle. Expiry
-stops future scheduling and retains any scratch backup; it does not replay a
-write or start restoration. A callback cannot be preempted: if it returns after
-the deadline, its physical result remains visible while the CLI session reports
-`TIMED_OUT`. Use a budget suitable for the full command, especially large arrays.
-
-## Input and diagnostic contract
-
-Commands are lowercase. Integers accept decimal or explicit `0x` hexadecimal;
-leading zeroes remain decimal. Complete tokens must parse within their allowed
-range; signs, overflow, trailing characters, missing/extra arguments, control
-characters and non-ASCII input are rejected before mutation. Serial lines and
-direct `processCommand()` calls follow the same character restrictions. Lines
-longer than 255 characters are discarded as a whole. Backspace edits an ordinary
-serial line but cannot recover an overflowed or invalid line.
-
-Help uses the sibling cyan title/commands, green section labels, 32-character
-command column and `> ` prompt. `color off` removes ANSI codes. `verbose` and
-`color` accept only `0`, `1`, `off` or `on` when setting a value.
-`help`/`help all` lists all commands. `help <command>` accepts aliases and shows
-the command's syntax and group contract; `help <topic>` filters to `common`,
-`detection`, `memory`, `programming`, `jobs`, `configuration`, `diagnostics` or
-`tests`. `help quickstart` gives a read-only bring-up sequence. Unknown topics
-are rejected. A single catalogue supplies all help views.
-
-The common aliases are `help`/`?`, `version`/`ver`, `init`/`begin`,
-`end`/`unbind`, `cfg`/`settings`/`snapshot`, `drv`/`health`/`state`/`online`,
-`progress`/`status`/`job`/`result` and `stop`/`cancel`. Memory and diagnostic
-aliases are `read`/`dump`/`hexdump`, `current`/`cur`, `selftest`/`selfcheck`,
-`discover`/`detect` and `geometry`/`timing`. `bind` performs no transaction;
-`init`/`begin` and `recover` perform one tracked presence check. Bare `probe`
-performs an untracked driver presence check. `probe <0x50..0x57>` uses the
-application's address-only callback without changing binding or pointer knowledge.
-`scan` checks 0x08..0x77; `discover`/`detect` checks 0x50..0x57, one address per
-tick, even while unbound when the adapter supports it. Detection lists configured
-bank addresses and reports tested, acknowledged, absent and failed addresses,
-candidate ACKs, configured bank coverage and base-address presence. Transport
-errors retain their address/status/detail instead of becoming ordinary absence.
-ACKs remain candidates with unverified identity; address aliases can belong to
-one chip. Scans and targeted probes cannot bypass a retained write-cycle barrier.
-
-`console` reports the backend, readiness, connection state (`-1` is unknown),
-configured baud, RX/TX counters, loss observability, drops, formatting failures,
-stall episodes and output queue/high-water bytes. It is cached telemetry, not a
-physical delivery acknowledgement. The example-only `ConsoleOutput` uses a
-16 KiB ring with an 8 KiB response reserve, drains at most 256 bytes per loop
-through zero-wait writes, and preserves partial-write ordering. Input polling
-is bounded to 64 bytes and one submitted command per loop. Backpressure pauses
-new command handling and automatic I2C scheduling while passive programming
-waits and CLI deadlines continue. Detected RX loss invalidates pending input;
-see the hardware guide for SDK observability limits. No extra console task or
-allocation is added to the core library.
-
-Memory transfer output includes symbolic kind/state/status, structured error
-detail, request ID, requested/accepted/completed/verified counts, aggregate
-commit evidence and the last chunk's evidence. A verification attempt reports
-its separate status and match flag. `progress` retains the last terminal result
-after it is consumed from the driver.
-For a read-only view spanning several core requests, the first request ID is
-retained as the CLI range ID in all progress and terminal reports, including
-failures and cancellation between buffers.
-
-Every admitted asynchronous command also emits `CLI accepted: command=...
-session=...` and one terminal `CLI result: command=... session=... outcome=...
-status=... code=... detail=...`. Session IDs describe the entire command; request
-IDs describe individual core transfers. A scratch session finishes only after
-restoration or a terminal failure. A prompt, successful stage, or returned
-`IN_PROGRESS` status is not command completion. `result` and `job result` print
-the cached session result again, explicitly on request. `hilmark <token>` echoes
-`CLI marker: token=...`; tokens contain 1..32 ASCII letters, digits, `_` or `-`.
-Markers delimit serial output without issuing I2C.
-
-`job auto 0` pauses automatic owner polling. `job step 0` processes only passive
-time; `job step 1` permits at most one physical callback. Neither bypasses a
-programming wait. `job auto 1` resumes normal scheduling, while `job cancel` and
-`job timeout` end future scheduling without bus traffic. Physical write-cycle
-settling and whole-command deadlines continue even with automatic polling off.
-Bare `job` reports the active command/session, polling mode and progress.
-
-`stats` prints consumed core-job counters plus passive health. Stream buffers
-and scratch stages are separate core jobs. `stats reset` clears those CLI
-counters and adapter counters, while preserving driver health and error history.
-`xfer_stats` prints physical attempts, reads, writes, probes, successes and
-failures. `xfer_stats reset`/`xfer_reset` clear only adapter counters.
-`xfer_assert <attempts> [reads writes probes]` compares exact current counts,
-returning `OK` or `VERIFY_MISMATCH` without bus traffic. Reset counters before a
-bounded operation to assess its physical transfers; probes include ACK polling.
-Counter resets are rejected during a scratch test to preserve its metrics.
-
-`wp` reads the application WP pin; `wp 1` protects and `wp 0` makes it writable.
-These commands require a configured adapter and never infer storage permissions
-from an ACK. Setting WP is rejected while work or a physical write cycle is
-pending. Both ESP32 adapters wait 5 us before and after WP changes to satisfy
-the Zetta setup/hold limits. Failed initialization does not enable WP control.
-`iface_reset` explicitly invokes application bus recovery while idle
-and settled, and requires a clock. A bound driver is then rebound, which
-invalidates pointer knowledge and resets passive health. The CLI waits the
-selected write-cycle time (preset or longer override) plus one millisecond
-before allowing more bus work. This extra wait applies
-even after a failed recovery callback because an emitted STOP can start a write
-cycle. `end`/`stop` cannot bypass that wait. Unsupported adapters report
-`UNSUPPORTED`; recovery is never an automatic response to an ordinary failure.
-
-Arduino and native IDF use the same open-drain recovery: up to nine clock
-pulses, check SDA high while SCL high, the datasheet-required START, then STOP
-to leave the bus idle. The application detaches its controller first and
-reinitializes it only after recovery succeeds. Native IDF recreates its address
-handles; partial teardown preserves unreleased handles for a later retry.
-Failed recovery keeps ordinary I2C disabled until explicit recovery succeeds.
-
-## Explicit programming
-
-The following is a syntax example for a region you intend to overwrite:
-
-```text
-wverify 16 0x11 0x22 0x33
-verify 16 0x11 0x22 0x33
-read 16 3
+```console
+help
+help memory
+help wverify
+settings
 ```
 
-`write`/`writebyte` report transport acceptance and write-cycle completion;
-`wverify` also reads back the requested range. `write`, `wverify`, `verify`,
-`update` and `uverify` take 1..32 data bytes; `writebyte` takes exactly one.
-`fill <addr> <value> <len>` and `fillverify` apply the equivalent operation over
-a nonempty range without allocating a range-sized buffer. Input numbers are
-decimal or `0x` hexadecimal. `update <addr> <byte...>` first compares each
-bounded page chunk and skips unchanged chunks; `uverify` then reads back the
-whole range, including skipped chunks. Update output separates compared/skipped
-bytes from accepted/completed bytes. These commands are still explicit mutation
-paths: changed chunks consume write endurance. Programming commands require a
-clock and are rejected while a scratch backup awaits restoration.
+## What a command answers
 
-The driver splits programming at page and bank boundaries and at the adapter's
-transaction limit, which includes the pointer bytes: 32 bytes on Arduino Wire,
-128 on native IDF, or less after `limits`. Completion prints
-accepted/completed/verified byte counts and commit evidence. WP may suppress
-storage even when a write ACKs, so an unverified successful write is not proof
-that data changed. A verification mismatch reports the first observed differing
-byte without assuming the cause.
+- The last line is the end of the command: `[I] wverify: OK (0), detail=0, effect=changed, verified=yes, bytes=2, writes=1`.
+- `effect` says what the memory saw: `none`, `changed`, or `unknown` if the
+  answer to a write got lost.
+- `verified=yes` comes only after an equal read back.
+- `writes` counts the write transfers. Each one wears its page.
+- Every command that changes the memory needs a last word `confirm`. Without it
+  nothing is sent and the console shows the line to type.
+- Commands that take longer are jobs: they show `accepted`, `status` works
+  meanwhile and `cancel` ends them. A write stops before its next page.
+- A program sends the same commands as requests that begin with `@` and gets
+  records with numbers and checksums, see `testkit_console.h`.
 
-`stop`/`cancel` stops future work; `end` also releases the binding. A page already
-sent to the EEPROM can still be programming. The physical-cycle barrier remains
-until it settles. No command automatically replays uncertain writes or resets
-the shared bus; `iface_reset` is an explicit application recovery command.
-After a fault, reconcile the indicated region by readback before
-choosing another write.
+After an error the end can have more keys:
 
-`recover` is a presence check, not restoration of old EEPROM contents. Device
-records, checksums, backups and transactional application storage belong to the
-application above this driver.
-
-## Explicit scratch diagnostics
-
-Scratch tests require a caller-selected region and the literal final token
-`confirm`. They consume EEPROM endurance. A fixed 256-byte RAM backup preserves
-the selected region while the test is running; neighboring bytes are never
-included in a restoration write. `<len>` is 1..256 bytes (`typed_demo` always
-uses 28), and the whole range must fit the selected chip.
-
-| Command | Primary operation before restoration |
+| Key | Meaning |
 | --- | --- |
-| `rw_suite <addr> <len> confirm` | Eight stages: pattern write/read, `0x5A` fill/verify, `0xA5` fill, changed update, unchanged update with zero accepted bytes, and independent final update read. |
-| `xfer_demo <addr> <len> confirm` | Pattern write/read and fill/verify, with bus-silent admission, zero-budget polling, busy admission, stale-owner rejection, retained-result and exactly-once consumption checks at each core stage. |
-| `stress_mix <addr> <len> <N> confirm` | 1..100 complete cycles of byte write, independent read, fill, verify, changed update, unchanged update, presence probe, pointer seed, and current read. Unsupported current reads use an explicitly reported addressed-read fallback. |
-| `randbench <addr> <len> <N> confirm` | 1..1000 deterministic changed-byte writes, then N independent random reads and a full-window comparison against a shadow image; seed `0x24C02B01` makes runs repeatable. |
-| `typed_demo <addr> confirm` | Two 28-byte layouts cover every public integer/endian/signed/IEEE codec and both boolean values; each is independently read and decoded. |
-| `scratch` | Cached primary/restore status, backup availability, rounds and metrics. |
-| `restore confirm` | Explicitly authorize a new verified restoration attempt using the retained backup. |
+| `at`, `expected`, `actual` | Address of the first difference, wanted and found byte |
+| `stored` | A write had no answer, so its bytes were read back: `yes` they are there, `no` other bytes are there, `unknown` the read failed too |
+| `cleanup`, `restored` | A test could not put the old bytes back, or it did |
 
-Each test first reads the complete backup before any programming. A successful
-primary test proceeds to restoration and readback verification as authorized by
-the initial `confirm`. Reports distinguish primary test status from restoration
-status, primary elapsed milliseconds (including backup), restoration elapsed
-milliseconds, verified pattern bytes and physical read/write/probe counts.
-`randbench` measures this bounded diagnostic flow, including EEPROM cycle waits;
-its primary time excludes restoration.
+`BUSY` means that a job of the console runs. `DRIVER_BUSY` and
+`DRIVER_CANCELLED` are answers of the driver.
 
-Every suite checks out-of-range rejection without transfers and compares the
-entire scratch window against its expected shadow image **before** restoration.
-This detects collateral changes inside the window that restoring the backup
-would otherwise conceal. Named `Scratch check` records, operation counters and
-the completed/required round count make omitted steps visible. The host runner
-also compares a full-array preimage after the campaign, covering bytes outside
-the scratch region. All writes, including restoration, consume endurance.
-`xfer_demo` requires adapter transfer counters (provided by both examples).
-Without counters, the other suites report range rejection only and make no
-claim to have measured bus silence.
+## Writing
 
-`scratch` shows the last terminal primary and restoration stages separately,
-including commit uncertainty, accepted/completed/verified bytes, mismatch
-details and failed offsets. Later reads preserve these snapshots. `result` and
-`progress` include them while a scratch test is active or a backup is retained.
-After successful restoration, use `scratch` to see both stages. Overall phase
-statuses and metrics are reported separately.
+```console
+wverify 16 112233 confirm
+verify 16 112233
+read 16 3
+put u32 32 123456 confirm
+get u32 32
+uverify 16 112233 confirm
+fillverify 64 0xff 32 confirm
+```
 
-A failed or cancelled programming stage **does not automatically restore or
-retry**. The backup remains in RAM, the primary and restoration failures remain
-separate, and `restore confirm` is required for another programming attempt.
-This prevents an ambiguous write from being silently replayed. `stop`/`cancel`
-and `end` perform no I2C, preserve any programming barrier, and retain a complete
-backup after a potentially changed region. A backup-read failure schedules no
-write. Failed restoration also retains the original backup.
+`write`, `update`, `fill` and `page write` do not read back, so they always end
+with `verified=no`. `update` and `uverify` compare first and write only pages
+that differ. All integers are little-endian, those with `be` big-endian. `f64`
+has only the precision of a `f32` here. The write protect pin can stop a write
+without an error, only a read back shows that.
 
-While a changed-region backup is retained, target/model/settings changes, new
-scratch tests and unrelated writes are rejected. Readback diagnostics remain
-available. After `end`, bind the same target again and use `restore confirm`;
-the restoration waits for any physical write barrier before writing. A
-successful restoration clears the backup only after original bytes match by
-readback. This RAM backup does not survive reboot or power loss; these examples
-are diagnostic tests, not transactional persistent storage.
+## Identification Page
 
-See [validation results](../docs/validation.md) for actual build coverage and
-the recorded bench sessions, and
-[hardware validation](../docs/hardware-validation.md) for the serial runner,
-bench tools, manual fault procedures and remaining bench work.
+Models with this page are `zd24c32a`, `zd24c128a`, `zd24c256a`, `zd24c512a`,
+`zd24c1ma` and `m24m01d`. The ZD24C32A also has a unique ID.
+
+```console
+page read 0 16
+page wverify 0 0102 confirm
+page state
+uid
+```
+
+`page state` works on the M24M01-D only. A locked page stays `UNKNOWN` on an
+ESP32, because it cannot prove which byte was refused. Keep the write protect
+pin low for it.
+
+## Transfers by hand
+
+The `job` commands use the calls of the driver that return at once. The transfer
+waits until `job step <n>` allows it n more transfers, `job go` lets it run, or
+`job end cancel` and `job end timeout` end it.
+
+```console
+job read 0 16
+job write verify 0 0102 confirm
+```
+
+`job limit` sets the limit that the driver itself gets. `raw read`, `raw current`
+and `raw write` go past the driver. `raw write` takes only 0x50 to 0x57, so it
+cannot reach the Identification Page or its lock.
+
+## Tests
+
+- `selftest` reads the whole memory, the Identification Page and the unique ID
+  twice and compares. `stress` repeats short reads. Both write nothing.
+- `test write` and `test page` save up to 256 bytes, write noise with read back,
+  then put the old bytes back and compare, also after an error or `cancel`. The
+  end shows `restored` and `writes`.
+- If that fails, the old bytes stay in the RAM of the ESP32. `status` shows
+  `to_restore`, and `restore confirm` tries again. A restart of the ESP32 loses
+  them, and so does a power cut during the test. Use a range that you can lose.
+
+```console
+selftest
+stress 100
+test write 0 16 2 confirm
+test page 0 16 2 confirm
+```
+
+After a stuck bus use `busreset confirm`. Its Stop can end a write that was cut
+off, so the console waits a write cycle afterwards.
+
+## All commands
+
+Numbers are decimal or start with 0x. `<a..b>` is a range, `<a|b>` a choice,
+`hex` means pairs of digits without spaces.
+
+<!-- commands: written by the test, do not edit -->
+
+**console**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `help [group\|command]` | cached | List commands or explain one |
+| `version` | cached | Library, commit, framework, board |
+| `status` | cached | Last known state of driver and job |
+| `result` | cached | End of the last command that was not cached |
+| `cancel` | cached | Stop the running job |
+| `color <on\|off>` | cached | Colour of the text for people |
+
+**driver**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `init` (also `begin`) | setting | Bind the settings, then look for the memory |
+| `bind` | setting | Bind the settings without a transfer |
+| `end` (also `unbind`) | setting | Release the driver, the memory keeps all |
+| `probe` | read | Does the memory answer? It has no identity |
+| `recover` | setting | Look for the memory and count the answer |
+| `ready` | read | Wait for the end of a write cycle |
+| `forget <pointer\|chip>` | read | Forget the read pointer, or say that the chip has restarted |
+| `settings` | cached | Settings for the next init, in use, pins |
+
+**setup**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `model <zetta\|24c01\|24c02\|24c04\|24c08\|24c16\|24c32\|24c64\|24c128\|24c256\|24c512\|24lc1025\|m24m01>` | cached | Model |
+| `model <zd24c32a\|zd24c128a\|zd24c256a\|zd24c512a\|zd24c1ma\|m24m01d>` | cached | Model with Identification Page |
+| `layout <size:128..524288> <page:1..256> <ptr:1..2> <bits:0..3> <shift:0..2> <ms:1..1000>` | cached | Own model |
+| `addr` | cached | Address for the next init |
+| `addr <0x50..0x57>` | cached | Address A2 to A0, bank bits must be 0 |
+| `timeout <ms:1..1000>` | cached | Limit of one transfer |
+| `limits <tx:2..130> <rx:1..128>` | cached | Longest transfer, tx with the pointer bytes |
+| `writecycle <ms:0..1000>` | cached | Longer write cycle, 0 is that of the model |
+| `offline <0..255>` | cached | Errors in a row that count as OFFLINE, 0 none |
+| `ackpoll <on\|off>` | cached | Ask the memory for the end of its write cycle |
+| `clockstep <ms:1..1000>` | cached | Step of the clock that the driver allows for |
+| `pointer <on\|off>` | cached | Allow reads at the pointer of the chip |
+
+**bus**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `scan` | read | Look for all devices, 0x08 to 0x77 |
+| `probe <addr:0x00..0x7f>` | read | Does this address answer? |
+| `raw read <addr:0x50..0x5f> <pointer:0..0xffff> <size:1..128>` | read | One transfer past the driver |
+| `raw current <addr:0x50..0x5f> <size:1..128>` | read | One read without a pointer |
+| `raw write <addr:0x50..0x57> <pointer:0..0xffff> <data:hex 1..64> confirm` | stored | One transfer |
+| `busreset confirm` | bus | Free a stuck bus and start its driver again |
+| `stats` | cached | Transfers since the start or since stats reset |
+| `stats reset` | cached | Counters of the transfers to zero |
+| `wp` | cached | Level of the write protect pin |
+| `wp on` | setting | Protect the memory |
+| `wp off` | setting | Allow writes |
+
+**memory**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `read <addr:0..524287> <size:1..524288>` | read | Bytes, 32 in a row |
+| `read once <addr:0..524287> <size:1..128>` | read | Bytes with one transfer |
+| `sync read <addr:0..524287> <size:1..128>` | read | Read of the driver without waiting |
+| `sync once <addr:0..524287> <size:1..128>` | read | The same with one transfer |
+| `sync byte <addr:0..524287>` | read | The same for one byte |
+| `sync current <size:1..128>` | read | The same at the pointer of the chip |
+| `current <size:1..128>` | read | Bytes at the pointer of the chip |
+| `text <addr:0..524287> <size:1..524288>` | read | Bytes as text, 32 in a row |
+| `crc <addr:0..524287> <size:1..524288>` | read | CRC-32 of the bytes |
+| `verify <addr:0..524287> <data:hex 1..64>` | read | Compare bytes |
+| `verify once <addr:0..524287> <data:hex 1..64>` | read | Compare bytes with one transfer |
+| `get <u8\|bool\|u16\|u32\|u64\|i32\|i64\|u16be\|u32be\|u64be\|f32\|f64> <addr:0..524287>` | read | Typed value |
+| `put <u8\|bool\|u16\|u32\|u64\|i32\|i64\|u16be\|u32be\|u64be> <addr:0..524287> <value:text 24> confirm` | stored | Typed integer |
+| `put <f32\|f64> <addr:0..524287> <value:float> confirm` | stored | Typed float, read back |
+| `write <addr:0..524287> <data:hex 1..64> confirm` | stored | Write bytes, nothing is read back |
+| `write once <addr:0..524287> <data:hex 1..64> confirm` | stored | Write bytes with one transfer |
+| `wverify <addr:0..524287> <data:hex 1..64> confirm` | stored | Write bytes and read them back |
+| `update <addr:0..524287> <data:hex 1..64> confirm` | stored | Write only pages that differ |
+| `uverify <addr:0..524287> <data:hex 1..64> confirm` | stored | The same, then read back |
+| `fill <addr:0..524287> <value:0..255> <size:1..524288> confirm` | stored | Write one value |
+| `fillverify <addr:0..524287> <value:0..255> <size:1..524288> confirm` | stored | And read it back |
+| `where <addr:0..524287>` | cached | Page of the address, bytes to its end and to the end of the bank |
+
+**page**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `page read <offset:0..255> <size:1..256>` | read | Bytes of the Identification Page |
+| `page write <offset:0..255> <data:hex 1..64> confirm` | stored | Write it, nothing is read back |
+| `page wverify <offset:0..255> <data:hex 1..64> confirm` | stored | Write it and read it back |
+| `page state` | read | Lock state of the Identification Page |
+| `uid` | read | Unique ID from the factory |
+
+**job**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `job read <addr:0..524287> <size:1..256>` | read | Read |
+| `job current <size:1..256>` | read | Read at the pointer of the chip |
+| `job verify <addr:0..524287> <data:hex 1..64>` | read | Compare |
+| `job write <plain\|verify> <addr:0..524287> <data:hex 1..64> confirm` | stored | Write |
+| `job fill <plain\|verify> <addr:0..524287> <value:0..255> <size:1..524288> confirm` | stored | Fill |
+| `job update <plain\|verify> <addr:0..524287> <data:hex 1..64> confirm` | stored | Write what differs |
+| `job pageread <offset:0..255> <size:1..256>` | read | Read the Identification Page |
+| `job pagewrite <plain\|verify> <offset:0..255> <data:hex 1..64> confirm` | stored | Write that page |
+| `job uid` | read | Read the unique ID |
+| `job state` | read | Read the lock state |
+| `job step <transfers:1..1000>` | setting | Move the waiting job on by at most so many transfers |
+| `job go` | setting | Let the waiting job run to its end |
+| `job end <cancel\|timeout>` | setting | End its transfer with this answer of the driver |
+| `job limit <ms:0..2147483647>` | cached | Limit of the driver for the next jobs, 0 is none |
+
+**test**
+
+| Command | Class | Does |
+| --- | --- | --- |
+| `selftest` | read | Read everything twice and compare, writes nothing |
+| `stress <1..100000>` | read | Repeat reads of 32 bytes, one row for 100 |
+| `test write <addr:0..524287> <size:1..256> <rounds:1..100> confirm` | stored | Write noise, put old bytes back |
+| `test page <offset:0..255> <size:1..256> <rounds:1..100> confirm` | stored | The same in that page |
+| `restore confirm` | stored | Put back what a test could not |
+
+<!-- end of commands -->
+
+After a change of the table run the test `console` with `--write`. It writes this
+list and `test/test_console/transcript.txt`.

@@ -81,14 +81,18 @@ independent work.
 - No fictitious register map, chip ID, reset, erase or security-lock commands.
   Raw main-array byte addressing is the common protocol; vendor extras need an
   explicitly documented implementation and must never run implicitly.
-- Examples share a framework-neutral CLI with the sibling help layout, ANSI
-  colors, strict parsers and diagnostics. Startup and ordinary diagnostics never
-  program EEPROM. Explicit write/fill commands are the mutation paths.
+- Both examples share one console, `examples/common/Eeprom24CxxConsole.cpp`. It
+  is a table with one short function per row on the shared parts in
+  `examples/common/testkit`. Never edit that copy. Startup and ordinary
+  diagnostics never program EEPROM. Every row that writes needs `confirm`.
+- After a change of the table run `eeprom24cxx_console_tests --write` once in the
+  root of the repository. It writes the transcript and the list of commands in
+  `examples/README.md`.
 - Use `library.json` as version source; regenerate with
   `python scripts/generate_version.py sync`, never edit Version.h manually.
 - On Windows use `scripts/pio.cmd`, the existing VS Code-managed PlatformIO.
   Do not install another PlatformIO Core.
-- Run native protocol/fault/CLI tests, framework-boundary checks and ESP32-S2/S3
+- Run native protocol/fault/console tests, framework-boundary checks and ESP32-S2/S3
   Arduino/native-IDF builds after relevant changes. Record actual results;
   mocks, syntax checks and CI configuration are not physical hardware evidence.
 - Vendor reference artifacts retain original licenses. Preserve source URLs,

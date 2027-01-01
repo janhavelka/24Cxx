@@ -33,6 +33,14 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ### Fixed
 
+- The old console kept half a typed line when the host went away, gave wrong
+  offsets and values for some differences, answered OK for `scratch` without a
+  test, stayed BUSY after `job auto 0`, joined strings into one line and said OK
+  after a failed bus reset. The new one does none of that.
+- A build says `unknown` for the state of its sources when Git gives no answer.
+  Before, it said `clean`. The version script no longer takes the commit of
+  another repository around an unpacked package. The ESP-IDF example built with
+  `idf.py` now shows its commit.
 - The Python qualification runner now checks each `rw_suite` and `stress_mix`
   update against its own transfer in the active command session. It rejects
   out-of-order evidence and an `unchanged-update` PASS that reports any bytes
@@ -65,6 +73,57 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ### Changed
 
+- The examples have a new console on the shared parts, with one source for
+  Arduino and ESP-IDF. It reaches every call of the driver and of
+  `BlockingMemory` except the permanent lock, now also the Identification Page
+  (`page read`, `page write`, `page wverify`, `page state`, `uid`), models with
+  that page, transfers past the driver (`raw read`, `raw current`, `raw write`)
+  and typed values (`get`, `put`). A program can send numbered requests with a
+  checksum. [examples/README.md](examples/README.md) lists all commands.
+  - Every command that writes needs a last word `confirm`: `write`, `wverify`,
+    `update`, `uverify`, `fill`, `fillverify`, also `busreset`. Data is one word
+    of hex digits, `write 0 0102 confirm`.
+  - A write without an answer is read back first, then the end line says
+    `stored=yes`, `no` or `unknown`. A difference has its real address. The end
+    line counts the writes.
+  - A test that writes puts the old bytes back by itself, also after an error or
+    a stop, and says `restored`. `restore confirm` is only for a test that could
+    not.
+  - Settings can change at any time and take effect with `init` or `bind`.
+    Before, they needed `end` first.
+  - Same word, other meaning or form: `probe` also takes an address; `status`
+    shows the driver and the job; `result` repeats the last end line; `stats`
+    counts transfers; `selftest` reads all twice; `stress` needs its number of
+    rounds; `text` has rows of 32 bytes; `init` takes no address; `limits`,
+    `offline`, `timeout`, `writecycle` and `layout` have fixed ranges.
+  - Other words:
+
+    | Before | Now |
+    | --- | --- |
+    | `stop` | `cancel` |
+    | `discover`, `detect` | `scan` |
+    | `dump`, `hexdump`, `readbyte`, `cur` | `read`, `sync byte`, `current` |
+    | `strings` | `text` |
+    | `writebyte` | `put u8` |
+    | `wp 1`, `wp 0` | `wp on`, `wp off` |
+    | `iface_reset` | `busreset confirm` |
+    | `cfg`, `snapshot`, `bus`, `size`, `geometry`, `timing`, `variants`, `model` alone | `settings`, `help model` |
+    | `page` with an address | `where` |
+    | `progress`, `job`, `health`, `drv`, `state`, `online`, `diag` | `status` |
+    | `job auto 0`, `job auto 1` | the `job` commands wait for `job step` or `job go` |
+    | `job cancel`, `job timeout`, `job result` | `job end cancel`, `job end timeout`, `result` |
+    | `deadline` | `job limit` for transfers by hand. Each long command has its own limit |
+    | `xfer_stats`, `xfer_reset`, `xfer_assert` | `stats`, `stats reset` |
+    | `rw_suite`, `stress_mix`, `randbench` | `test write` |
+    | `xfer_demo`, `typed_demo` | the `job` commands, `get` and `put` |
+    | `scratch` | the end line of the test, `status` |
+    | `?`, `ver`, `selfcheck` | `help`, `version`, `selftest` |
+    | `verbose`, `hilmark`, `console`, `heap`, `watch` | none |
+- The ESP-IDF example on ESP32-S2 now uses the USB port of the chip. Before, it
+  used UART0 at GPIO43 and GPIO44, and `EEPROM24CXX_SERIAL_TX` and `_RX` are
+  gone. Delete an old `sdkconfig` once.
+- `tools/hil_runner.py` and `tools/hil_bench.py` still speak the console of 1.1.1
+  and do not work with the new one.
 - The examples use the shared I2C bus for Arduino and ESP-IDF. It takes every
   address up to 0x7F, so the Identification Page at 0x58 to 0x5F works. The old
   adapters refused these addresses. Arduino now sends up to 130 bytes in one
@@ -83,13 +142,12 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   their own deadline. Before, they answered BUSY. If the deadline comes first,
   they return TIMEOUT with the detail `BusyDetail::WRITE_CYCLE` and send nothing.
   An active transfer or an unconsumed result still gives BUSY.
-- Updated the integration, CLI and hardware guides to distinguish read-only
+- Updated the integration and hardware guides to distinguish read-only
   and mixed soaks, explain backup and restoration checks, and link the
   recorded ESP32-S3 results. Consolidated older software test reports and
   retired the completed scratch validation prompt.
-- Simplified write-cycle timing and transfer bookkeeping, removed redundant
-  CLI state and cleaned up unused test and host-tool code. The public driver
-  API and CLI commands are unchanged.
+- Simplified write-cycle timing and transfer bookkeeping and cleaned up unused
+  test and host-tool code. The public driver API is unchanged.
 
 ## [1.1.1] - 2026-12-08
 

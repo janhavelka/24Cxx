@@ -3,7 +3,7 @@
 In a repository checkout it runs the library's scripts/generate_version.py,
 which syncs Version.h and adds the build time and Git commit to the project
 sources only. ESP-IDF projects need just the pre: phase. Package copies omit
-scripts/, so the example then builds without that metadata and the CLI
+scripts/, so the example then builds without that metadata and the console
 reports the commit and build time as "unknown".
 """
 from pathlib import Path

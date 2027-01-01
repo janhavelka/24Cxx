@@ -1,0 +1,673 @@
+> help memory
+=== EEPROM24Cxx CLI Help ===
+[memory]
+  read <addr:0..524287> <size:1..524288> - [read] Bytes, 32 in a row
+  read once <addr:0..524287> <size:1..128> - [read] Bytes with one transfer
+  sync read <addr:0..524287> <size:1..128> - [read] Read of the driver without waiting
+  sync once <addr:0..524287> <size:1..128> - [read] The same with one transfer
+  sync byte <addr:0..524287>       - [read] The same for one byte
+  sync current <size:1..128>       - [read] The same at the pointer of the chip
+  current <size:1..128>            - [read] Bytes at the pointer of the chip
+  text <addr:0..524287> <size:1..524288> - [read] Bytes as text, 32 in a row
+  crc <addr:0..524287> <size:1..524288> - [read] CRC-32 of the bytes
+  verify <addr:0..524287> <data:hex 1..64> - [read] Compare bytes
+  verify once <addr:0..524287> <data:hex 1..64> - [read] Compare bytes with one transfer
+  get <u8|bool|u16|u32|u64|i32|i64|u16be|u32be|u64be|f32|f64> <addr:0..524287> - [read] Typed value
+  put <u8|bool|u16|u32|u64|i32|i64|u16be|u32be|u64be> <addr:0..524287> <value:text 24> confirm - [stored] Typed integer
+  put <f32|f64> <addr:0..524287> <value:float> confirm - [stored] Typed float, read back
+  write <addr:0..524287> <data:hex 1..64> confirm - [stored] Write bytes, nothing is read back
+  write once <addr:0..524287> <data:hex 1..64> confirm - [stored] Write bytes with one transfer
+  wverify <addr:0..524287> <data:hex 1..64> confirm - [stored] Write bytes and read them back
+  update <addr:0..524287> <data:hex 1..64> confirm - [stored] Write only pages that differ
+  uverify <addr:0..524287> <data:hex 1..64> confirm - [stored] The same, then read back
+  fill <addr:0..524287> <value:0..255> <size:1..524288> confirm - [stored] Write one value
+  fillverify <addr:0..524287> <value:0..255> <size:1..524288> confirm - [stored] And read it back
+  where <addr:0..524287>           - [cached] Page of the address, bytes to its end and to the end of the bank
+[I] help: OK (0), detail=0, effect=none
+  type=row cmd=help index=0 name=read args=%3caddr:0..524287%3e%20%3csize:1..524288%3e class=read confirm=no
+  type=row cmd=help index=1 name=read%20once args=%3caddr:0..524287%3e%20%3csize:1..128%3e class=read confirm=no
+  type=row cmd=help index=2 name=sync%20read args=%3caddr:0..524287%3e%20%3csize:1..128%3e class=read confirm=no
+  type=row cmd=help index=3 name=sync%20once args=%3caddr:0..524287%3e%20%3csize:1..128%3e class=read confirm=no
+  type=row cmd=help index=4 name=sync%20byte args=%3caddr:0..524287%3e class=read confirm=no
+  type=row cmd=help index=5 name=sync%20current args=%3csize:1..128%3e class=read confirm=no
+  type=row cmd=help index=6 name=current args=%3csize:1..128%3e class=read confirm=no
+  type=row cmd=help index=7 name=text args=%3caddr:0..524287%3e%20%3csize:1..524288%3e class=read confirm=no
+  type=row cmd=help index=8 name=crc args=%3caddr:0..524287%3e%20%3csize:1..524288%3e class=read confirm=no
+  type=row cmd=help index=9 name=verify args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=read confirm=no
+  type=row cmd=help index=10 name=verify%20once args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=read confirm=no
+  type=row cmd=help index=11 name=get args=%3cu8%7cbool%7cu16%7cu32%7cu64%7ci32%7ci64%7cu16be%7cu32be%7cu64be%7cf32%7cf64%3e%20%3caddr:0..524287%3e class=read confirm=no
+  type=row cmd=help index=12 name=put args=%3cu8%7cbool%7cu16%7cu32%7cu64%7ci32%7ci64%7cu16be%7cu32be%7cu64be%3e%20%3caddr:0..524287%3e%20%3cvalue:text%2024%3e class=stored confirm=yes
+  type=row cmd=help index=13 name=put args=%3cf32%7cf64%3e%20%3caddr:0..524287%3e%20%3cvalue:float%3e class=stored confirm=yes
+  type=row cmd=help index=14 name=write args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=stored confirm=yes
+  type=row cmd=help index=15 name=write%20once args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=stored confirm=yes
+  type=row cmd=help index=16 name=wverify args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=stored confirm=yes
+  type=row cmd=help index=17 name=update args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=stored confirm=yes
+  type=row cmd=help index=18 name=uverify args=%3caddr:0..524287%3e%20%3cdata:hex%201..64%3e class=stored confirm=yes
+  type=row cmd=help index=19 name=fill args=%3caddr:0..524287%3e%20%3cvalue:0..255%3e%20%3csize:1..524288%3e class=stored confirm=yes
+  type=row cmd=help index=20 name=fillverify args=%3caddr:0..524287%3e%20%3cvalue:0..255%3e%20%3csize:1..524288%3e class=stored confirm=yes
+  type=row cmd=help index=21 name=where args=%3caddr:0..524287%3e class=cached confirm=no
+  type=done cmd=help code=OK detail=0 effect=none rows=22
+> version
+  library: EEPROM24Cxx
+  lib_version: <version>
+  commit: <commit>
+  clean: <clean>
+  framework: host
+  fw_version: 1.0
+  target: pc
+  board: a1b2c3
+  chip: 24Cxx
+  start_writes: none
+[I] version: OK (0), detail=0, effect=none
+  type=done cmd=version code=OK detail=0 effect=none rows=0 protocol=1 library=EEPROM24Cxx lib_version=<version> commit=<commit> clean=<clean> framework=host fw_version=1.0 target=pc board=a1b2c3 chip=24Cxx start_writes=none
+> status
+  state: READY
+  model: ST M24M01-D
+  ok: 1
+  failed: 0
+  failed_in_row: 0
+  busy_polls: 0
+  last_error: OK
+  last_ok_ms: 1306
+  last_error_ms: 0
+  pointer: unknown
+  writing: no
+  transfer: IDLE
+  to_restore: 0
+  job: none
+[I] status: OK (0), detail=0, effect=none
+  type=row cmd=status index=0 state=READY model=ST%20M24M01-D ok=1 failed=0 failed_in_row=0 busy_polls=0 last_error=OK last_ok_ms=1306 last_error_ms=0 pointer=unknown writing=no transfer=IDLE to_restore=0 job=none
+  type=done cmd=status code=OK detail=0 effect=none rows=1
+> result
+  for: 0
+  name: init
+  code: OK
+  detail: 0
+  effect: none
+  rows: 0
+[I] result: OK (0), detail=0, effect=none
+  type=row cmd=result index=0 for=0 name=init code=OK detail=0 effect=none rows=0
+  type=done cmd=result code=OK detail=0 effect=none rows=1
+> cancel
+[I] cancel: OK (0), detail=0, effect=none, stopped=none
+  type=done cmd=cancel code=OK detail=0 effect=none rows=0 stopped=none
+> color off
+[I] color: OK (0), detail=0, effect=none
+  type=done cmd=color code=OK detail=0 effect=none rows=0
+> init
+[I] init: OK (0), detail=0, effect=none
+  type=done cmd=init code=OK detail=0 effect=none rows=0
+> bind
+[I] bind: OK (0), detail=0, effect=none
+  type=done cmd=bind code=OK detail=0 effect=none rows=0
+> end
+[I] end: OK (0), detail=0, effect=none
+  type=done cmd=end code=OK detail=0 effect=none rows=0
+> probe
+  addr: 0x50
+  identity: none
+[I] probe: OK (0), detail=0, effect=none
+  type=row cmd=probe index=0 addr=0x50 identity=none
+  type=done cmd=probe code=OK detail=0 effect=none rows=1
+> recover
+[I] recover: OK (0), detail=0, effect=none
+  type=done cmd=recover code=OK detail=0 effect=none rows=0
+> ready
+[I] ready: OK (0), detail=0, effect=none
+  type=done cmd=ready code=OK detail=0 effect=none rows=0
+> forget chip
+[I] forget: OK (0), detail=0, effect=none
+  type=done cmd=forget code=OK detail=0 effect=none rows=0
+> settings
+  set: next
+  model: ST M24M01-D
+  size: 131072
+  page: 256
+  ptr: 2
+  bits: 1
+  shift: 0
+  cycle_ms: 5
+  addr: 0x50
+  timeout_ms: 50
+  tx: 130
+  rx: 128
+  writecycle_ms: 0
+  offline: 0
+  ackpoll: on
+  clockstep_ms: 1
+  pointer: on
+  set: used
+  model: ST M24M01-D
+  size: 131072
+  page: 256
+  ptr: 2
+  bits: 1
+  shift: 0
+  cycle_ms: 5
+  addr: 0x50
+  timeout_ms: 50
+  tx: 130
+  rx: 128
+  writecycle_ms: 0
+  offline: 0
+  ackpoll: on
+  clockstep_ms: 1
+  pointer: on
+  write_bytes: 128
+  read_bytes: 128
+  id_page: 256
+  uid: 0
+  lock_state: yes
+  sda: 8
+  scl: 9
+  clock_hz: 100000
+  wp_pin: -1
+[I] settings: OK (0), detail=0, effect=none
+  type=row cmd=settings index=0 set=next model=ST%20M24M01-D size=131072 page=256 ptr=2 bits=1 shift=0 cycle_ms=5 addr=0x50 timeout_ms=50 tx=130 rx=128 writecycle_ms=0 offline=0 ackpoll=on clockstep_ms=1 pointer=on
+  type=row cmd=settings index=1 set=used model=ST%20M24M01-D size=131072 page=256 ptr=2 bits=1 shift=0 cycle_ms=5 addr=0x50 timeout_ms=50 tx=130 rx=128 writecycle_ms=0 offline=0 ackpoll=on clockstep_ms=1 pointer=on write_bytes=128 read_bytes=128 id_page=256 uid=0 lock_state=yes
+  type=row cmd=settings index=2 sda=8 scl=9 clock_hz=100000 wp_pin=-1
+  type=done cmd=settings code=OK detail=0 effect=none rows=3
+> model 24c256
+  Takes effect with init.
+[I] model: OK (0), detail=0, effect=none
+  type=done cmd=model code=OK detail=0 effect=none rows=0
+> model zd24c32a
+  Takes effect with init.
+[I] model: OK (0), detail=0, effect=none
+  type=done cmd=model code=OK detail=0 effect=none rows=0
+> layout 32768 64 2 0 0 5
+  Takes effect with init.
+[I] layout: OK (0), detail=0, effect=none
+  type=done cmd=layout code=OK detail=0 effect=none rows=0
+> addr
+  addr: 0x50
+[I] addr: OK (0), detail=0, effect=none
+  type=row cmd=addr index=0 addr=0x50
+  type=done cmd=addr code=OK detail=0 effect=none rows=1
+> addr 0x51
+  Takes effect with init.
+[I] addr: OK (0), detail=0, effect=none
+  type=done cmd=addr code=OK detail=0 effect=none rows=0
+> timeout 50
+  Takes effect with init.
+[I] timeout: OK (0), detail=0, effect=none
+  type=done cmd=timeout code=OK detail=0 effect=none rows=0
+> limits 34 32
+  Takes effect with init.
+[I] limits: OK (0), detail=0, effect=none
+  type=done cmd=limits code=OK detail=0 effect=none rows=0
+> writecycle 10
+  Takes effect with init.
+[I] writecycle: OK (0), detail=0, effect=none
+  type=done cmd=writecycle code=OK detail=0 effect=none rows=0
+> offline 3
+  Takes effect with init.
+[I] offline: OK (0), detail=0, effect=none
+  type=done cmd=offline code=OK detail=0 effect=none rows=0
+> ackpoll off
+  Takes effect with init.
+[I] ackpoll: OK (0), detail=0, effect=none
+  type=done cmd=ackpoll code=OK detail=0 effect=none rows=0
+> clockstep 10
+  Takes effect with init.
+[I] clockstep: OK (0), detail=0, effect=none
+  type=done cmd=clockstep code=OK detail=0 effect=none rows=0
+> pointer on
+  Takes effect with init.
+[I] pointer: OK (0), detail=0, effect=none
+  type=done cmd=pointer code=OK detail=0 effect=none rows=0
+> scan
+[I] scan: accepted, limit_ms=10300, cancel stops it
+  addr: 0x50
+  use: memory
+  addr: 0x51
+  use: memory
+  addr: 0x58
+  use: id_page
+  addr: 0x59
+  use: id_page
+[I] scan: OK (0), detail=0, effect=none, found=4
+  type=accepted cmd=scan limit_ms=10300
+  type=row cmd=scan index=0 addr=0x50 use=memory
+  type=row cmd=scan index=1 addr=0x51 use=memory
+  type=row cmd=scan index=2 addr=0x58 use=id_page
+  type=row cmd=scan index=3 addr=0x59 use=id_page
+  type=done cmd=scan code=OK detail=0 effect=none rows=4 found=4
+> probe 0x58
+[I] probe: OK (0), detail=0, effect=none
+  type=done cmd=probe code=OK detail=0 effect=none rows=0
+> raw read 0x50 0 16
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] raw read: OK (0), detail=0, effect=none
+  type=row cmd=raw%20read index=0 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=raw%20read code=OK detail=0 effect=none rows=1
+> raw current 0x50 1
+  0x00000: 01
+[I] raw current: OK (0), detail=0, effect=none
+  type=row cmd=raw%20current index=0 data=01
+  type=done cmd=raw%20current code=OK detail=0 effect=none rows=1
+> raw write 0x50 0 0102 confirm
+[I] raw write: OK (0), detail=0, effect=changed, verified=yes
+  type=done cmd=raw%20write code=OK detail=0 effect=changed rows=0 verified=yes
+> busreset confirm
+[I] busreset: OK (0), detail=0, effect=changed, verified=yes
+  type=done cmd=busreset code=OK detail=0 effect=changed rows=0 verified=yes
+> stats
+  reads: 0
+  writes: 0
+  probes: 2
+  failed: 0
+  late: 0
+[I] stats: OK (0), detail=0, effect=none
+  type=row cmd=stats index=0 reads=0 writes=0 probes=2 failed=0 late=0
+  type=done cmd=stats code=OK detail=0 effect=none rows=1
+> stats reset
+[I] stats reset: OK (0), detail=0, effect=none
+  type=done cmd=stats%20reset code=OK detail=0 effect=none rows=0
+> wp
+  wp: off
+[I] wp: OK (0), detail=0, effect=none
+  type=row cmd=wp index=0 wp=off
+  type=done cmd=wp code=OK detail=0 effect=none rows=1
+> wp on
+[I] wp: OK (0), detail=0, effect=changed, verified=yes
+  type=done cmd=wp code=OK detail=0 effect=changed rows=0 verified=yes
+> wp off
+[I] wp: OK (0), detail=0, effect=changed, verified=yes
+  type=done cmd=wp code=OK detail=0 effect=changed rows=0 verified=yes
+> read 0 64
+  0x00000: 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+  0x00020: 2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+[I] read: OK (0), detail=0, effect=none
+  type=row cmd=read index=0 data=0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+  type=row cmd=read index=1 data=2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40
+  type=done cmd=read code=OK detail=0 effect=none rows=2
+> read once 0 16
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] read once: OK (0), detail=0, effect=none
+  type=row cmd=read%20once index=0 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=read%20once code=OK detail=0 effect=none rows=1
+> sync read 0 16
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] sync read: OK (0), detail=0, effect=none
+  type=row cmd=sync%20read index=0 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=sync%20read code=OK detail=0 effect=none rows=1
+> sync once 0 16
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] sync once: OK (0), detail=0, effect=none
+  type=row cmd=sync%20once index=0 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=sync%20once code=OK detail=0 effect=none rows=1
+> sync byte 0
+  value: 1
+[I] sync byte: OK (0), detail=0, effect=none
+  type=row cmd=sync%20byte index=0 value=1
+  type=done cmd=sync%20byte code=OK detail=0 effect=none rows=1
+> sync current 1
+  0x00010: 11
+[I] sync current: OK (0), detail=0, effect=none
+  type=row cmd=sync%20current index=0 data=11
+  type=done cmd=sync%20current code=OK detail=0 effect=none rows=1
+> current 1
+  0x00010: 11
+[I] current: OK (0), detail=0, effect=none
+  type=row cmd=current index=0 data=11
+  type=done cmd=current code=OK detail=0 effect=none rows=1
+> text 32 64
+  0x00020: !"#$%&'()*+,-./0123456789:;<=>?@
+  0x00040: ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`
+[I] text: OK (0), detail=0, effect=none
+  type=row cmd=text index=0 text=%21%22%23%24%25%26%27%28%29%2a+,-./0123456789:%3b%3c%3d%3e%3f%40
+  type=row cmd=text index=1 text=ABCDEFGHIJKLMNOPQRSTUVWXYZ%5b%5c%5d%5e_%60
+  type=done cmd=text code=OK detail=0 effect=none rows=2
+> crc 0 128
+  crc32: 0x54479fe4
+[I] crc: OK (0), detail=0, effect=none
+  type=row cmd=crc index=0 crc32=0x54479fe4
+  type=done cmd=crc code=OK detail=0 effect=none rows=1
+> verify 0 0102
+[I] verify: OK (0), detail=0, effect=none
+  type=done cmd=verify code=OK detail=0 effect=none rows=0
+> verify once 0 0102
+[I] verify once: OK (0), detail=0, effect=none
+  type=done cmd=verify%20once code=OK detail=0 effect=none rows=0
+> get u16 0
+  value: 513
+[I] get: OK (0), detail=0, effect=none
+  type=row cmd=get index=0 value=513
+  type=done cmd=get code=OK detail=0 effect=none rows=1
+> put u16 0 1234 confirm
+[I] put: OK (0), detail=0, effect=changed, verified=yes, writes=1
+  type=done cmd=put code=OK detail=0 effect=changed rows=0 verified=yes writes=1
+> put f32 0 1.5 confirm
+[I] put: OK (0), detail=0, effect=changed, verified=yes, writes=1
+  type=done cmd=put code=OK detail=0 effect=changed rows=0 verified=yes writes=1
+> write 0 0102 confirm
+[I] write: OK (0), detail=0, effect=changed, verified=no, bytes=2, writes=1
+  type=done cmd=write code=OK detail=0 effect=changed rows=0 verified=no bytes=2 writes=1
+> write once 0 0102 confirm
+[I] write once: OK (0), detail=0, effect=changed, verified=no, bytes=2, writes=1
+  type=done cmd=write%20once code=OK detail=0 effect=changed rows=0 verified=no bytes=2 writes=1
+> wverify 0 0102 confirm
+[I] wverify: OK (0), detail=0, effect=changed, verified=yes, bytes=2, writes=1
+  type=done cmd=wverify code=OK detail=0 effect=changed rows=0 verified=yes bytes=2 writes=1
+> update 0 0304 confirm
+[I] update: OK (0), detail=0, effect=changed, verified=no, bytes=2, writes=1
+  type=done cmd=update code=OK detail=0 effect=changed rows=0 verified=no bytes=2 writes=1
+> uverify 0 0304 confirm
+[I] uverify: OK (0), detail=0, effect=changed, verified=yes, bytes=2, writes=1
+  type=done cmd=uverify code=OK detail=0 effect=changed rows=0 verified=yes bytes=2 writes=1
+> fill 0 0xff 16 confirm
+[I] fill: OK (0), detail=0, effect=changed, verified=no, bytes=16, writes=1
+  type=done cmd=fill code=OK detail=0 effect=changed rows=0 verified=no bytes=16 writes=1
+> fillverify 0 0xff 16 confirm
+[I] fillverify: OK (0), detail=0, effect=changed, verified=yes, bytes=16, writes=1
+  type=done cmd=fillverify code=OK detail=0 effect=changed rows=0 verified=yes bytes=16 writes=1
+> where 10
+  page_start: 0
+  page_left: 246
+  bank_left: 65526
+[I] where: OK (0), detail=0, effect=none
+  type=row cmd=where index=0 page_start=0 page_left=246 bank_left=65526
+  type=done cmd=where code=OK detail=0 effect=none rows=1
+> page read 0 16
+  0x00000: ffffffffffffffffffffffffffffffff
+[I] page read: OK (0), detail=0, effect=none
+  type=row cmd=page%20read index=0 data=ffffffffffffffffffffffffffffffff
+  type=done cmd=page%20read code=OK detail=0 effect=none rows=1
+> page write 0 0102 confirm
+[I] page write: OK (0), detail=0, effect=changed, verified=no, bytes=2, writes=1
+  type=done cmd=page%20write code=OK detail=0 effect=changed rows=0 verified=no bytes=2 writes=1
+> page wverify 0 0102 confirm
+[I] page wverify: OK (0), detail=0, effect=changed, verified=yes, bytes=2, writes=1
+  type=done cmd=page%20wverify code=OK detail=0 effect=changed rows=0 verified=yes bytes=2 writes=1
+> page state
+  lock: UNLOCKED
+[I] page state: OK (0), detail=0, effect=none
+  type=row cmd=page%20state index=0 lock=UNLOCKED
+  type=done cmd=page%20state code=OK detail=0 effect=none rows=1
+> uid
+  uid: c0c1c2c3c4c5c6c7
+[I] uid: OK (0), detail=0, effect=none
+  type=row cmd=uid index=0 uid=c0c1c2c3c4c5c6c7
+  type=done cmd=uid code=OK detail=0 effect=none rows=1
+> job read 0 16
+job go
+[I] job read: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: READ
+  state: SUCCEEDED
+  done: 16
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] job read: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20read limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=1 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=job%20read code=OK detail=0 effect=none rows=2
+> job current 1
+job go
+[I] job current: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: CURRENT_READ
+  state: SUCCEEDED
+  done: 1
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  0x00010: 11
+[I] job current: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20current limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20current index=0 kind=CURRENT_READ state=SUCCEEDED done=1 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20current index=1 data=11
+  type=done cmd=job%20current code=OK detail=0 effect=none rows=2
+> job verify 0 0102
+job go
+[I] job verify: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: VERIFY
+  state: SUCCEEDED
+  done: 2
+  accepted: 0
+  skipped: 0
+  verified: 2
+  commit: NOT_APPLICABLE
+[I] job verify: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20verify limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20verify index=0 kind=VERIFY state=SUCCEEDED done=2 accepted=0 skipped=0 verified=2 commit=NOT_APPLICABLE
+  type=done cmd=job%20verify code=OK detail=0 effect=none rows=1
+> job write verify 0 0102 confirm
+job go
+[I] job write: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: VERIFIED_WRITE
+  state: SUCCEEDED
+  done: 2
+  accepted: 2
+  skipped: 0
+  verified: 2
+  commit: VERIFIED
+[I] job write: OK (0), detail=0, effect=changed, verified=yes
+  type=accepted cmd=job%20write limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20write index=0 kind=VERIFIED_WRITE state=SUCCEEDED done=2 accepted=2 skipped=0 verified=2 commit=VERIFIED
+  type=done cmd=job%20write code=OK detail=0 effect=changed rows=1 verified=yes
+> job fill plain 0 0xff 16 confirm
+job go
+[I] job fill: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: FILL
+  state: SUCCEEDED
+  done: 16
+  accepted: 16
+  skipped: 0
+  verified: 0
+  commit: ACCEPTED
+[I] job fill: OK (0), detail=0, effect=changed, verified=no
+  type=accepted cmd=job%20fill limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20fill index=0 kind=FILL state=SUCCEEDED done=16 accepted=16 skipped=0 verified=0 commit=ACCEPTED
+  type=done cmd=job%20fill code=OK detail=0 effect=changed rows=1 verified=no
+> job update verify 0 0304 confirm
+job go
+[I] job update: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: VERIFIED_UPDATE
+  state: SUCCEEDED
+  done: 2
+  accepted: 2
+  skipped: 0
+  verified: 2
+  commit: VERIFIED
+[I] job update: OK (0), detail=0, effect=changed, verified=yes
+  type=accepted cmd=job%20update limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20update index=0 kind=VERIFIED_UPDATE state=SUCCEEDED done=2 accepted=2 skipped=0 verified=2 commit=VERIFIED
+  type=done cmd=job%20update code=OK detail=0 effect=changed rows=1 verified=yes
+> job pageread 0 16
+job go
+[I] job pageread: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: IDENTIFICATION_READ
+  state: SUCCEEDED
+  done: 16
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  0x00000: ffffffffffffffffffffffffffffffff
+[I] job pageread: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20pageread limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20pageread index=0 kind=IDENTIFICATION_READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20pageread index=1 data=ffffffffffffffffffffffffffffffff
+  type=done cmd=job%20pageread code=OK detail=0 effect=none rows=2
+> job pagewrite verify 0 0102 confirm
+job go
+[I] job pagewrite: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: VERIFIED_IDENTIFICATION_WRITE
+  state: SUCCEEDED
+  done: 2
+  accepted: 2
+  skipped: 0
+  verified: 2
+  commit: VERIFIED
+[I] job pagewrite: OK (0), detail=0, effect=changed, verified=yes
+  type=accepted cmd=job%20pagewrite limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20pagewrite index=0 kind=VERIFIED_IDENTIFICATION_WRITE state=SUCCEEDED done=2 accepted=2 skipped=0 verified=2 commit=VERIFIED
+  type=done cmd=job%20pagewrite code=OK detail=0 effect=changed rows=1 verified=yes
+> job uid
+job go
+[I] job uid: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: UNIQUE_ID_READ
+  state: SUCCEEDED
+  done: 8
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  0x00000: c0c1c2c3c4c5c6c7
+[I] job uid: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20uid limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20uid index=0 kind=UNIQUE_ID_READ state=SUCCEEDED done=8 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20uid index=1 data=c0c1c2c3c4c5c6c7
+  type=done cmd=job%20uid code=OK detail=0 effect=none rows=2
+> job state
+job go
+[I] job state: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: IDENTIFICATION_LOCK_READ
+  state: SUCCEEDED
+  done: 1
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  lock: UNLOCKED
+[I] job state: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20state limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20state index=0 kind=IDENTIFICATION_LOCK_READ state=SUCCEEDED done=1 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE lock=UNLOCKED
+  type=done cmd=job%20state code=OK detail=0 effect=none rows=1
+> job read 0 16
+job step 1
+job go
+[I] job read: accepted, limit_ms=86400000, cancel stops it
+  kind: READ
+  state: SUCCEEDED
+  done: 16
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+[I] job step: OK (0), detail=0, effect=none
+
+  kind: READ
+  state: SUCCEEDED
+  done: 16
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] job read: OK (0), detail=0, effect=none
+[E] job go: NO_JOB (-), detail=0, effect=none, no job waits for a step
+  type=accepted cmd=job%20read limit_ms=86400000
+  type=row cmd=job%20step index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=done cmd=job%20step code=OK detail=0 effect=none rows=1
+  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=1 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=job%20read code=OK detail=0 effect=none rows=2
+  type=done cmd=job%20go code=NO_JOB detail=0 effect=none rows=0
+> job read 0 16
+job go
+[I] job read: accepted, limit_ms=86400000, cancel stops it
+[I] job go: OK (0), detail=0, effect=none
+
+  kind: READ
+  state: SUCCEEDED
+  done: 16
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+  0x00000: 0102030405060708090a0b0c0d0e0f10
+[I] job read: OK (0), detail=0, effect=none
+  type=accepted cmd=job%20read limit_ms=86400000
+  type=done cmd=job%20go code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=1 data=0102030405060708090a0b0c0d0e0f10
+  type=done cmd=job%20read code=OK detail=0 effect=none rows=2
+> job read 0 16
+job end cancel
+[I] job read: accepted, limit_ms=86400000, cancel stops it
+[I] job end: OK (0), detail=0, effect=none
+
+  kind: READ
+  state: CANCELLED
+  done: 0
+  accepted: 0
+  skipped: 0
+  verified: 0
+  commit: NOT_APPLICABLE
+[E] job read: DRIVER_CANCELLED (19), detail=0, effect=none, Cancelled by owner
+  type=accepted cmd=job%20read limit_ms=86400000
+  type=done cmd=job%20end code=OK detail=0 effect=none rows=0
+  type=row cmd=job%20read index=0 kind=READ state=CANCELLED done=0 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=done cmd=job%20read code=DRIVER_CANCELLED detail=0 effect=none rows=1
+> job limit 1000
+[I] job limit: OK (0), detail=0, effect=none
+  type=done cmd=job%20limit code=OK detail=0 effect=none rows=0
+> selftest
+[I] selftest: accepted, limit_ms=739080, cancel stops it
+  presence: ok
+  memory: ok
+  crc32: 0x5c00754f
+  id_page: ok
+[I] selftest: OK (0), detail=0, effect=none, ok=3, failed=0
+  type=accepted cmd=selftest limit_ms=739080
+  type=row cmd=selftest index=0 presence=ok
+  type=row cmd=selftest index=1 memory=ok
+  type=row cmd=selftest index=2 crc32=0x5c00754f
+  type=row cmd=selftest index=3 id_page=ok
+  type=done cmd=selftest code=OK detail=0 effect=none rows=4 ok=3 failed=0
+> stress 10
+[I] stress: accepted, limit_ms=14780, cancel stops it
+  1: 6 to 7 ms, failed 0 of 10
+[I] stress: OK (0), detail=0, effect=none, ok=10, failed=0
+  type=accepted cmd=stress limit_ms=14780
+  type=row cmd=stress index=0 first=0 count=10 failed=0 min_read_ms=6 max_read_ms=7
+  type=done cmd=stress code=OK detail=0 effect=none rows=1 ok=10 failed=0
+> test write 0 16 2 confirm
+[I] test write: accepted, limit_ms=12150, cancel stops it
+[I] test write: OK (0), detail=0, effect=changed, restored=yes, ok=2, failed=0, writes=3
+  type=accepted cmd=test%20write limit_ms=12150
+  type=done cmd=test%20write code=OK detail=0 effect=changed rows=0 restored=yes ok=2 failed=0 writes=3
+> test page 0 16 2 confirm
+[I] test page: accepted, limit_ms=12150, cancel stops it
+[I] test page: OK (0), detail=0, effect=changed, restored=yes, ok=2, failed=0, writes=3
+  type=accepted cmd=test%20page limit_ms=12150
+  type=done cmd=test%20page code=OK detail=0 effect=changed rows=0 restored=yes ok=2 failed=0 writes=3
+> restore confirm
+[I] restore: OK (0), detail=0, effect=changed, restored=yes, writes=1
+  type=done cmd=restore code=OK detail=0 effect=changed rows=0 restored=yes writes=1
