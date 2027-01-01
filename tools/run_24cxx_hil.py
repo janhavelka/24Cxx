@@ -133,13 +133,15 @@ class Bytes:
 def normal(bench):
     part, base, at = bench["probe"]["model"], bench["probe"]["addr"], bench["scratch"]["address"]
     word, size, page, pointer, shift, id_page = PARTS[part]
-    first, bank_count, whole_ms = int(base, 16), max(size >> 8 * pointer, 1), 5000 + size // 2       # 100 kHz needs 0.1 ms for a byte
-    banks = {first | bank << shift for bank in range(bank_count)}
+    first, bank, whole_ms = int(base, 16), 256 ** pointer, 5000 + size // 2       # 100 kHz needs 0.1 ms for a byte
+    bank_count = max(size // bank, 1)
+    banks = {first | x << shift for x in range(bank_count)}
     devices = {f"0x{x:02x}" for x in banks | ({x ^ 8 for x in banks} if id_page else set())} | {x["addr"] for x in bench["other_devices"]}
     nobody = [x for x in range(0x50, 0x58) if not x & bank_count - 1 << shift and f"0x{x:02x}" not in devices]
     b, first_page = Bytes(at, ["data.0", "data.1"], page), min(page - at % page, 64)
     selftest = dict(command="selftest", job=True, limit_ms=20000 + 6 * size)
     outside = [(f"crc {start} {length}", f"outside {start}") for start, length in ((0, at), (at + 64, size - at - 64)) if length]
+    outside_is_same = [dict(command=command, limit_ms=whole_ms, same=name) for command, name in outside]
     back = [f"model {word}", "addr {addr.0}", "limits {tx.0} {rx.0}", "job limit {job_limit_ms}", *(f"{command} {{{name}.0}}" for command, (name, *_) in SETTINGS.items()), "init"]
     data_back = {"data.0": f"uverify {at} {{data.0}} confirm", "data.1": f"uverify {at + 32} {{data.1}} confirm"}
 
@@ -169,7 +171,7 @@ def normal(bench):
         dict(id="start", kind="check", steps=[
             says("settings", **{"model.1": part, "addr.1": base, "size.1": str(size), "page.1": str(page), "id_page": str(id_page)}),
             says("status", state="READY", to_restore="0"), says("addr", addr=base), fails("wp", "UNSUPPORTED"),
-            says(f"where {at + 1}", page_start=str(at + 1 - (at + 1) % page), page_left=str(page - (at + 1) % page), bank_left=str(256 ** pointer - (at + 1) % 256 ** pointer))]),
+            says(f"where {at + 1}", page_start=str(at + 1 - (at + 1) % page), page_left=str(page - (at + 1) % page), bank_left=str(min(bank - (at + 1) % bank, size - at - 1)))]),
         dict(id="devices", kind="check", steps=[
             dict(command="scan", job=True, limit_ms=15000, judge=all_there), dict(command=f"probe {base}"), fails("probe 0x7f", "I2C_NACK_ADDR")]),
         dict(id="whole memory", kind="check", steps=[
@@ -223,17 +225,22 @@ def normal(bench):
         dict(id="bus reset", kind="check", steps=[
             dict(command="busreset confirm", expect=dict(effect="changed")), fails("current 1", "INVALID_PARAM"), dict(command=f"crc 0 {size}", limit_ms=whole_ms, same="whole")]),
 
+        # Finds firmware for another part before it does harm: a chip with more address bytes takes the one byte as address and writes
+        # nothing, and a smaller chip has it at a second place too.
+        dict(id="one byte", kind="check", own=["data.0"], range=[at, 32], restore=[data_back["data.0"]], steps=[
+            step for value in ("5a", "a5") for step in (dict(command=f"wverify {at} {value} confirm", expect=dict(effect="changed")), *outside_is_same)]),
         dict(id="scratch", kind="write", field="data.0", range=[at, 64], test_values=[NOISE[:32].hex(), NOISE[32:].hex()]),
         writes("patterns", *(b.fill(value) for value in (0, 255, 0x55, 0xAA))),
         writes("write commands",
             b.fill(0), b.write("wverify {at} {hex}", NOISE[:57], 5), b.write("uverify {at} {hex}", NOISE[:57], 5), b.write("uverify {at} {hex}", NOISE[:20] + b"\0", 5),
             b.write("update {at} {hex}", NOISE[:20], 5), b.write("update {at} {hex}", b"\1", 7), b.fill(0x7E, "fill"),
             b.write("write {at} {hex}", b"ABC\0", 32), says(f"text {at + 32} 3", text="ABC"), b.write("write once {at} {hex}", b"D", 35),
-            dict(command=f"verify {at + 31} 7e414243447e"), dict(command=f"verify once {at + 32} 41424344"),
+            dict(command=f"verify {at + 31} 7e414243447e"), dict(command=f"verify once {at + 32} {b'ABCD'[:bank - (at + 32) % bank].hex()}"),        # one transfer ends at the bank
             fails(f"verify {at + 31} 7e414240447e", "VERIFY_MISMATCH", at=str(at + 34), expected=str(0x40), actual=str(0x43)),
             fails(f"write {at} 00", "CONFIRM_MISSING"), fails(f"write {at} 0 confirm", "BAD_ARGUMENT"), fails(f"write {at} confirm", "BAD_ARGUMENT"), dict(fails("restore confirm", "NO_SAVE"), place="scratch"),
             dict(command="settings", after=b.after())),
-        writes("raw write", b.fill(0), b.write(f"raw write 0x{first | (at >> 8 * pointer) << shift:02x} {at % 256 ** pointer} {{hex}}", NOISE[:4], verified="yes"), place="scratch"),        # its first number is no memory address
+        # The driver does not split this one at the end of a page, and its first number is no memory address.
+        writes("raw write", b.fill(0), b.write(f"raw write 0x{first | at // bank << shift:02x} {at % bank} {{hex}}", NOISE[:min(4, first_page)], verified="yes"), place="scratch"),
         writes("typed values", b.fill(0), *(step for i, (name, (value, data)) in enumerate(TYPES.items()) for step in (
             b.write(f"put {name} {{at}} {value}", bytes.fromhex(data), 5 * i % 56, verified="yes"), says(f"get {name} {at + 5 * i % 56}", value=value)))),
         writes("jobs that write", b.fill(0),
@@ -253,8 +260,7 @@ def normal(bench):
             b.write("wverify {at} {hex}", NOISE), b.write("wverify {at} {hex}", bytes(x ^ 255 for x in NOISE)),
             dict(command=f"test write {at} 64 1 confirm", job=True, limit_ms=60000, writes=2, expect=dict(effect="changed", fields=dict(restored="yes", ok="1", failed="0"))),
             says("status", state="READY", failed_in_row="0", to_restore="0")]),
-        dict(id="outside", kind="check", steps=[
-            *(dict(command=command, limit_ms=whole_ms, same=name) for command, name in outside), says("status", state="READY", to_restore="0", writing="no")]),
+        dict(id="outside", kind="check", steps=[*outside_is_same, says("status", state="READY", to_restore="0", writing="no")]),
     ]
     not_tested = [(f"command {name}", why) for name, why in {**NOT_SENT, "page write, page wverify, test page, job page...": "--plan id_page, for a part with an Identification Page"}.items()]
     not_tested += [] if nobody else [("no answer", "every address from 0x50 to 0x57 is in use")]
@@ -273,7 +279,7 @@ def id_page(bench):
     cases = [
         dict(id="start", kind="check", place="Identification Page", steps=[
             dict(memory, save="memory"), dict(command="page read 0 32", save="page"), *by_hand("job pageread 0 32", GO, judge=same_data("page")),
-            *([dict(command="uid", save="uid"), *by_hand("job uid", GO, judge=same_data("uid"))] if has_uid else [fails("job uid", "UNSUPPORTED")]),
+            *([dict(command="uid", save="uid"), *by_hand("job uid", GO, judge=lambda answer, saved: None if data_of(answer) == saved["uid"]["uid"] else "another uid")] if has_uid else [fails("job uid", "UNSUPPORTED")]),
             *([says("page state", lock="UNLOCKED"), *by_hand("job state", GO, expect=dict(fields=dict(lock="UNLOCKED")))] if shows_lock else [fails("job state", "UNSUPPORTED")]),
             *(fails(command, "ADDRESS_OUT_OF_RANGE") for command in (f"page read {page - 1} 2", f"page write {page - 1} 0000 confirm", f"test page {page - 1} 2 1 confirm")),
             fails("page write 0 00", "CONFIRM_MISSING"), fails("page write 0 0 confirm", "BAD_ARGUMENT")]),

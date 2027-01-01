@@ -32,8 +32,8 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   command, each setting with two values, refusals, cancelled jobs, a bus reset
   and soaks. It writes only to 64 bytes that the bench file names, puts them back
   and gives a verdict. CI runs the same plan against the console with a model of
-  the memory, good and with more than 30 faults. See the
-  [hardware validation guide](docs/hardware-validation.md#hardware-test).
+  each part, good, with more than 30 faults and with firmware for another part.
+  See the [hardware validation guide](docs/hardware-validation.md#hardware-test).
 - `examples/permanent_lock` for Arduino and ESP-IDF is the only example that can
   lock the Identification Page. It needs the serial number of the chip, a page
   that was written and read back, and a proven open page. Its `state` also tells

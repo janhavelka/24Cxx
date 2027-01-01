@@ -16,7 +16,9 @@ and `pyserial`, and a repository checkout. It does not flash.
    Its type and base address are the
    [build defines](../examples/README.md#build-and-flash) `EEPROM24CXX_MODEL` and
    `EEPROM24CXX_I2C_ADDRESS`, so the firmware has them after each restart too.
-   The commit of the firmware must be the one of the checkout.
+   The commit of the firmware must be the one of the checkout. The test needs a
+   build without `EEPROM24CXX_WP_PIN`, because with that pin the memory is write
+   protected at the start.
 2. Copy `docs/hil/bench.example.json` to a place outside
    of the repository and describe your board, see the
    [table below](hardware-validation.md#bench-file).
@@ -40,7 +42,7 @@ and `pyserial`, and a repository checkout. It does not flash.
 
 | Plan | Writes | Tests |
 | --- | --- | --- |
-| `normal` | The first 64 bytes of `scratch`, at most 77 times to one page | All commands for the memory, the driver and the bus, each setting of the driver with two values, refused commands, cancelled and timed out jobs, an address where nobody is, a bus reset, noise with write-back and two soaks. A CRC shows that no other byte has changed |
+| `normal` | The first 64 bytes of `scratch`, 80 to 99 times to one page. `--dry-run` shows the number for your part | All commands for the memory, the driver and the bus, each setting of the driver with two values, refused commands, cancelled and timed out jobs, an address where nobody is, a bus reset, noise with write-back and two soaks. A CRC shows that no other byte has changed |
 | `--plan id_page` | The first 32 bytes of the Identification Page | The commands of that page, for a part that has one. A CRC shows that the memory has not changed |
 
 No plan can lock the Identification Page. The lock has its
@@ -55,10 +57,12 @@ No plan can lock the Identification Page. The lock has its
 
 Each run makes a folder in `hil_logs/` with `result.json` (cases, causes, what
 was not tested) and `raw.log` (every line of the port). After a failed case the
-runner puts the old bytes and settings back and goes on. Ctrl+C once does that
-too. If a run was killed, the board stays claimed and the next one says what to
-do: `--restore-from FOLDER` puts back what the killed run left changed. Store the
-newest full run on a board as `docs/hil/<run_id>.json`.
+runner puts the old bytes and settings back and goes on with the cases that
+write nothing, because the firmware may be for another memory than the one on
+the board. To notice that early, the first write is one byte. Ctrl+C once puts
+everything back too. If a run was killed, the board stays claimed and the next
+one says what to do: `--restore-from FOLDER` puts back what the killed run left
+changed. Store the newest full run on a board as `docs/hil/<run_id>.json`.
 
 For a longer soak give its length. Without `--full` it only reads:
 
@@ -92,10 +96,11 @@ refuses a run with more than 1 % of the write cycles of the data sheet, unless
 ### Tests on the PC
 
 CTest builds the console of the examples as a program with a model of the memory
-and runs both plans against it, once good and then with more than 30 faults of
-the memory, the board and the answers. None of these may end as PASS
-(`tools/test_run_24cxx_hil.py`). The script and the plan are checked by that, not
-the hardware.
+and runs both plans against it (`tools/test_run_24cxx_hil.py`). Each of the 19
+parts must pass with `scratch` at two places at the end of a page, and the model
+says if a byte outside is written. Then come more than 30 faults of the memory,
+the board and the answers and firmware for another part. None of these may end
+as PASS. The script and the plan are checked by that, not the hardware.
 
 The script of the permanent lock has the same kind of test with its own console
 (`tools/test_run_24cxx_permanent.py`). CI stores the result as
