@@ -12,6 +12,7 @@ jobs:
       - run: ctest --test-dir build --output-on-failure
       - run: python3 tools/check_contracts.py
       - run: python3 tools/check_reference_archive.py
+      - run: python3 tools/testkit/check_copy.py
   docs:
     runs-on: ubuntu-24.04
     steps:

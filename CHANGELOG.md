@@ -25,6 +25,9 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   traffic. It changes no health counter and proves that a write had no effect.
 - Tests compare every preset and protocol constant with the values of a data
   sheet, and `tools/check_contracts.py` reports a constant without such a row.
+- `examples/common/testkit` holds the shared console and I2C bus of the THYMOS
+  device libraries as a copy, `tools/testkit/check_copy.py` proves that nobody
+  changed it here.
 - The driver header lists all calls that write, with their effect, limits and
   wear, and names the longest time of the synchronous reads.
 
@@ -62,6 +65,15 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 
 ### Changed
 
+- The examples use the shared I2C bus for Arduino and ESP-IDF. It takes every
+  address up to 0x7F, so the Identification Page at 0x58 to 0x5F works. The old
+  adapters refused these addresses. Arduino now sends up to 130 bytes in one
+  transfer (was 32). A write that failed on Arduino or ESP-IDF ends as
+  I2C_ERROR with unknown effect, because neither framework can prove which byte
+  got no acknowledge. Both examples free the bus once at the start.
+- The rule for I2C callbacks in `Config.h` now says that they must not reset or
+  clock the bus. An adapter may start its own master driver again before a
+  transaction, if nothing of that shows on the bus.
 - The lowest supported ESP-IDF version is now 5.5.5 (was 5.3). The I2C driver of
   5.4 can wait without a limit for a free bus after a NACK, so a call could
   outlast its timeout. CI builds the native example with 5.5.5 and 6.0.1, and

@@ -17,9 +17,9 @@
 #include "../common/Eeprom24CxxCli.h"
 #include "../common/ConsoleOutput.h"
 #include "../common/HostPresence.h"
-#include "../common/WireTransportHelpers.h"
+#include "../common/MemoryBus.h"
 #include "../common/Esp32WriteProtect.h"
-#include "../common/Esp32BusRecovery.h"
+#include "../common/testkit/testkit_i2c_port.h"
 #if CONFIG_IDF_TARGET_ESP32S3
 #include <driver/usb_serial_jtag.h>
 #include <esp_rom_sys.h>
@@ -113,47 +113,29 @@ bool outputReady(void*) { return console.outputReady(); }
 void reportConsole(const char* format, ...) {
   va_list args; va_start(args, format); console.append(format, args); va_end(args);
 }
-eeprom24cxx_cli::TransferStats transfers;
-void recordTransfer(bool ok, eeprom24cxx_cli::BusTransferKind kind) {
-  transfers.record(ok, kind);
-}
-eeprom24cxx_cli::WireTransport<TwoWire> transport(Wire, configTICK_RATE_HZ, recordTransfer);
-TransportResult writeI2c(uint8_t address, const uint8_t* data, size_t length,
-                         uint32_t timeoutMs, void*) {
-  return transport.write(address, data, length, timeoutMs);
-}
-TransportResult readI2c(uint8_t address, const uint8_t* tx, size_t txLength,
-                        uint8_t* rx, size_t rxLength, uint32_t timeoutMs, void*) {
-  return transport.read(address, tx, txLength, rx, rxLength, timeoutMs);
-}
-TransportResult probeI2c(uint8_t address, uint32_t timeoutMs, void*) {
-  return transport.probe(address, timeoutMs);
-}
+testkit::BoardI2c wire;
+example::MemoryBus bus(wire);
 Status probeAddress(uint8_t address, void*) {
-  return eeprom24cxx_cli::probeStatus(probeI2c(address, board::I2C_TIMEOUT_MS, nullptr), "Wire address probe");
+  Config config;
+  bus.attach(config);
+  return eeprom24cxx_cli::probeStatus(config.i2cProbe(address, board::I2C_TIMEOUT_MS, config.i2cUser), "Address probe");
 }
 uint32_t nowMs(void*) { return millis(); }
 void output(void*, const char* format, va_list args) {
   console.append(format, args);
 }
-eeprom24cxx_cli::TransferStats stats(void*) { return transfers; }
-void resetTransferStats(void*) { transfers = {}; }
-Status initializeInterface() {
-  transport.setReady(false);
-  if (Wire.setBufferSize(transport.MAX_BYTES) < transport.MAX_BYTES ||
-      !Wire.begin(board::I2C_SDA, board::I2C_SCL, board::I2C_FREQUENCY_HZ))
-    return Status::Error(Err::I2C_ERROR, "Wire initialization failed");
-  Wire.setTimeOut(static_cast<uint16_t>(board::I2C_TIMEOUT_MS));
-  transport.setReady(true);
-  return Status::Ok();
+eeprom24cxx_cli::TransferStats stats(void*) {
+  const auto& c = bus.counters;
+  const uint32_t all = c.writes + c.reads + c.probes;
+  return {all, all - c.failed, c.failed, c.writes, c.reads, c.probes};
 }
+void resetTransferStats(void*) { bus.counters = {}; }
 Status resetInterface(void*) {
   // The CLI admits this only when the previous operation and tWR have settled.
-  // Reinitialization is owned by this application and never replays a transfer.
-  transport.setReady(false);
-  if (!Wire.end()) return Status::Error(Err::I2C_ERROR, "Wire teardown failed");
-  const Status recovered = eeprom24cxx_cli::recoverEsp32Bus(board::I2C_TIMEOUT_MS * 1000U);
-  return recovered.ok() ? initializeInterface() : recovered;
+  const testkit::I2cReset r = bus.reset();
+  if (r.ok()) return Status::Ok();
+  return r.driver ? Status::Error(Err::I2C_ERROR, "I2C driver did not start again", r.driver) :
+      Status::Error(Err::I2C_BUS, r.lines == testkit::I2cLines::SclLow ? "SCL stays low" : "SDA stays low");
 }
 eeprom24cxx_cli::HeapStats heapStats(void*) {
   return {static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
@@ -166,17 +148,16 @@ void setup() {
   if (!initializeConsole()) return;
   const auto protectedState = eeprom24cxx_cli::initializeWriteProtect();
   if (!protectedState.ok()) { reportConsole("[E] %s\n", protectedState.msg); return; }
-  const Status initialized = initializeInterface();
-  if (!initialized.ok()) { reportConsole("[E] %s detail=%ld\n", initialized.msg, static_cast<long>(initialized.detail)); return; }
+  const int32_t started = wire.begin(board::I2C_SDA, board::I2C_SCL, board::I2C_FREQUENCY_HZ);
+  if (started != 0) { reportConsole("[E] I2C start failed detail=%ld\n", static_cast<long>(started)); return; }
+  const Status freed = resetInterface(nullptr); // A restart can leave a chip in the middle of a byte.
+  if (!freed.ok()) reportConsole("[E] %s detail=%ld\n", freed.msg, static_cast<long>(freed.detail));
   EEPROM24Cxx::Config config{};
-  config.i2cWrite = writeI2c;
-  config.i2cWriteRead = readI2c;
-  config.i2cProbe = probeI2c;
+  bus.attach(config);
   config.supportsCurrentAddressRead = true;
   config.nowMs = nowMs;
   config.i2cTimeoutMs = board::I2C_TIMEOUT_MS;
-  config.maxTxBytes = transport.MAX_BYTES;
-  config.maxRxBytes = transport.MAX_BYTES;
+  config.maxTxBytes = MAX_TRANSPORT_TX_BYTES;
   eeprom24cxx_cli::Platform platform{};
   platform.vprintf = output;
   platform.nowMs = nowMs;

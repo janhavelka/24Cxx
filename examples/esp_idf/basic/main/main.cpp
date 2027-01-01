@@ -1,7 +1,5 @@
 // Native ESP-IDF: one task owns the bus, driver and bounded console polling.
 #include <cstdarg>
-#include <climits>
-#include <driver/i2c_master.h>
 #include <esp_err.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
@@ -25,9 +23,9 @@
 #include "Eeprom24CxxCli.h"
 #include "ConsoleOutput.h"
 #include "HostPresence.h"
-#include "IdfTransportHelpers.h"
+#include "MemoryBus.h"
 #include "Esp32WriteProtect.h"
-#include "Esp32BusRecovery.h"
+#include "testkit/testkit_i2c_port.h"
 
 namespace {
 using namespace EEPROM24Cxx;
@@ -38,10 +36,8 @@ static_assert(board::SERIAL_TX != board::I2C_SDA && board::SERIAL_TX != board::I
               "Native ESP32-S2 UART pins must be separate from I2C and EEPROM WP");
 #endif
 struct App {
-  i2c_master_bus_handle_t bus = nullptr;
-  i2c_master_dev_handle_t devices[8]{};
-  bool ready = false;
-  eeprom24cxx_cli::TransferStats stats{};
+  testkit::BoardI2c wire;
+  example::MemoryBus bus{wire};
   bool cliReady = false;
   eeprom24cxx_cli::ConsoleOutput console{};
 #if CONFIG_IDF_TARGET_ESP32S2
@@ -131,90 +127,24 @@ bool outputReady(void*) { return app.console.outputReady(); }
 void reportConsole(const char* format, ...) {
   va_list args; va_start(args, format); app.console.append(format, args); va_end(args);
 }
-constexpr eeprom24cxx_cli::IdfResultMapper resultMapper{
-    ESP_OK, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_ARG, ESP_ERR_INVALID_RESPONSE, ESP_ERR_NOT_FOUND};
-TransportResult finish(esp_err_t error, size_t tx, size_t rx, bool memoryWrite) {
-  app.stats.record(error == ESP_OK,
-      memoryWrite ? eeprom24cxx_cli::BusTransferKind::WRITE : eeprom24cxx_cli::BusTransferKind::READ);
-  return resultMapper.transaction(error, tx, rx, memoryWrite);
-}
-TransportResult writeI2c(uint8_t address, const uint8_t* data, size_t length,
-                         uint32_t timeoutMs, void*) {
-  if (!app.ready || address < 0x50 || address > 0x57 || !app.devices[address - 0x50] ||
-      !data || !length || !timeoutMs || timeoutMs > INT_MAX)
-    return TransportResult::Error(TransportCode::IO_ERROR, ESP_ERR_INVALID_ARG, WriteCommit::NOT_COMMITTED);
-  return finish(i2c_master_transmit(app.devices[address - 0x50], data, length, eeprom24cxx_cli::idfTimeoutMs(timeoutMs, configTICK_RATE_HZ)), length, 0, true);
-}
-TransportResult readI2c(uint8_t address, const uint8_t* tx, size_t txLength,
-                        uint8_t* rx, size_t rxLength, uint32_t timeoutMs, void*) {
-  if (!app.ready || address < 0x50 || address > 0x57 || !app.devices[address - 0x50] ||
-      (txLength && !tx) || txLength > 2 || !rx || !rxLength || !timeoutMs || timeoutMs > INT_MAX)
-    return TransportResult::Error(TransportCode::IO_ERROR, ESP_ERR_INVALID_ARG, WriteCommit::NOT_APPLICABLE);
-  return finish(eeprom24cxx_cli::idfReadTransaction(app.devices[address - 0x50], tx, txLength, rx, rxLength,
-      eeprom24cxx_cli::idfTimeoutMs(timeoutMs, configTICK_RATE_HZ), i2c_master_receive, i2c_master_transmit_receive), txLength, rxLength, false);
-}
-TransportResult probeI2c(uint8_t address, uint32_t timeoutMs, void*) {
-  if (!app.ready || !app.bus || address < 0x08 || address > 0x77 || !timeoutMs || timeoutMs > INT_MAX)
-    return TransportResult::Error(TransportCode::IO_ERROR, ESP_ERR_INVALID_ARG, WriteCommit::NOT_APPLICABLE);
-  const esp_err_t result = i2c_master_probe(app.bus, address, eeprom24cxx_cli::idfTimeoutMs(timeoutMs, configTICK_RATE_HZ));
-  app.stats.record(result == ESP_OK, eeprom24cxx_cli::BusTransferKind::PROBE);
-  return resultMapper.probe(result);
-}
 Status probeAddress(uint8_t address, void*) {
-  return eeprom24cxx_cli::probeStatus(probeI2c(address, board::I2C_TIMEOUT_MS, nullptr), "IDF address probe");
+  Config config;
+  app.bus.attach(config);
+  return eeprom24cxx_cli::probeStatus(config.i2cProbe(address, board::I2C_TIMEOUT_MS, config.i2cUser), "Address probe");
 }
 void output(void*, const char* format, va_list args) { app.console.append(format, args); }
-eeprom24cxx_cli::TransferStats stats(void*) { return app.stats; }
-void resetTransferStats(void*) { app.stats = {}; }
-Status releaseInterface() {
-  app.ready = false;
-  for (auto& device : app.devices) {
-    if (!device) continue;
-    const esp_err_t error = i2c_master_bus_rm_device(device);
-    if (error != ESP_OK) return Status::Error(Err::I2C_ERROR, "IDF device release failed", error);
-    device = nullptr;
-  }
-  if (app.bus) {
-    const esp_err_t error = i2c_del_master_bus(app.bus);
-    if (error != ESP_OK) return Status::Error(Err::I2C_ERROR, "IDF bus release failed", error);
-    app.bus = nullptr;
-  }
-  return Status::Ok();
+eeprom24cxx_cli::TransferStats stats(void*) {
+  const auto& c = app.bus.counters;
+  const uint32_t all = c.writes + c.reads + c.probes;
+  return {all, all - c.failed, c.failed, c.writes, c.reads, c.probes};
 }
-Status initializeInterface() {
-  app.ready = false;
-  i2c_master_bus_config_t bus{};
-  bus.i2c_port = I2C_NUM_0;
-  bus.sda_io_num = static_cast<gpio_num_t>(board::I2C_SDA);
-  bus.scl_io_num = static_cast<gpio_num_t>(board::I2C_SCL);
-  bus.clk_source = I2C_CLK_SRC_DEFAULT;
-  bus.glitch_ignore_cnt = 7;
-  bus.flags.enable_internal_pullup = true;
-  esp_err_t error = i2c_new_master_bus(&bus, &app.bus);
-  if (error != ESP_OK) return Status::Error(Err::I2C_ERROR, "IDF bus creation failed", error);
-  // Handles cover bank aliases; registration is SDK setup without memory I/O.
-  for (unsigned index = 0; index < 8; ++index) {
-    i2c_device_config_t device{};
-    device.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-    device.device_address = static_cast<uint16_t>(0x50U + index);
-    device.scl_speed_hz = board::I2C_FREQUENCY_HZ;
-    error = i2c_master_bus_add_device(app.bus, &device, &app.devices[index]);
-    if (error != ESP_OK) {
-      (void)releaseInterface(); // Retain any unreleased handle for explicit recovery.
-      return Status::Error(Err::I2C_ERROR, "IDF device registration failed", error);
-    }
-  }
-  app.ready = true;
-  return Status::Ok();
-}
+void resetTransferStats(void*) { app.bus.counters = {}; }
 Status resetInterface(void*) {
-  // A controller FSM reset alone does not establish Zetta's documented START
-  // sequence. Detach the controller, use the same electrical recovery as Wire,
-  // then rebuild the application's handles. No pending I/O exists here.
-  const Status released = releaseInterface();
-  if (!released.ok()) return released;
-  const Status recovered = eeprom24cxx_cli::recoverEsp32Bus(board::I2C_TIMEOUT_MS * 1000U);
-  return recovered.ok() ? initializeInterface() : recovered;
+  // The CLI admits this only when the previous operation and tWR have settled.
+  const testkit::I2cReset r = app.bus.reset();
+  if (r.ok()) return Status::Ok();
+  return r.driver ? Status::Error(Err::I2C_ERROR, "I2C driver did not start again", r.driver) :
+      Status::Error(Err::I2C_BUS, r.lines == testkit::I2cLines::SclLow ? "SCL stays low" : "SDA stays low");
 }
 eeprom24cxx_cli::HeapStats heapStats(void*) {
   return {static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
@@ -226,12 +156,13 @@ eeprom24cxx_cli::HeapStats heapStats(void*) {
 void startCli() {
   const auto protectedState = eeprom24cxx_cli::initializeWriteProtect();
   if (!protectedState.ok()) { reportConsole("[E] %s\n", protectedState.msg); return; }
-  const Status initialized = initializeInterface();
-  if (!initialized.ok()) { reportConsole("[E] %s detail=%ld\n", initialized.msg, static_cast<long>(initialized.detail)); return; }
+  const int32_t started = app.wire.begin(board::I2C_SDA, board::I2C_SCL, board::I2C_FREQUENCY_HZ);
+  if (started != 0) { reportConsole("[E] I2C start failed detail=%ld\n", static_cast<long>(started)); return; }
+  const Status freed = resetInterface(nullptr); // A restart can leave a chip in the middle of a byte.
+  if (!freed.ok()) reportConsole("[E] %s detail=%ld\n", freed.msg, static_cast<long>(freed.detail));
   EEPROM24Cxx::Config config{};
-  config.i2cWrite = writeI2c;
-  config.i2cWriteRead = readI2c;
-  config.i2cProbe = probeI2c;
+  app.bus.attach(config);
+  config.maxTxBytes = MAX_TRANSPORT_TX_BYTES;
   config.supportsCurrentAddressRead = true;
   config.nowMs = nowMs;
   config.i2cTimeoutMs = board::I2C_TIMEOUT_MS;

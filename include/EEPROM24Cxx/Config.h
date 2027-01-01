@@ -9,7 +9,9 @@ namespace EEPROM24Cxx {
 /// @brief Write callback: pointer byte(s) and data, then STOP.
 ///
 /// Callbacks are synchronous, enforce timeout, perform one transaction, do not
-/// re-enter the driver, retain buffers, retry, initialize or recover the bus.
+/// re-enter the driver, retain buffers, retry, or reset or clock the bus. An
+/// adapter may start its own master driver again before the transaction if
+/// nothing of that shows on the bus.
 /// For nonzero TX and RX, writeRead must use repeated START without a STOP.
 /// With supportsCurrentAddressRead, tx=nullptr/txLen=0 requests a pure SLA+R
 /// read followed by master NACK and STOP, without an address-write phase.

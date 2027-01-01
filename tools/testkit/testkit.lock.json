@@ -1,0 +1,16 @@
+{
+ "version": "0.1.0",
+ "commit": "unknown",
+ "parts": [
+  "console",
+  "i2c"
+ ],
+ "files": {
+  "examples/common/testkit/testkit_console.cpp": "c9b201eccbcac0fd9bb8bb66adf017e7c07ad4cf3cb7459a042dd83d2c99096b",
+  "examples/common/testkit/testkit_console.h": "1cca22aa395d4697a154b4545ec76ef55ff96c5858df5f9f69fd3a454a3d7afc",
+  "examples/common/testkit/testkit_i2c.h": "a2ec0c3b0bc1864b9e6e5329ab1038193f3030ceb80aa8851b4ac01c00aac3f3",
+  "examples/common/testkit/testkit_i2c_port.h": "acaa2bdb17bae2f9650ba3d7a858244288c235f92f18e8de7a44530aa5ef949c",
+  "examples/common/testkit/testkit_port.h": "411f284793b2ca7097678827509d73c088a77f78ddb9207a4b58543bc0c7d36c",
+  "tools/testkit/check_copy.py": "6a044027a8207f94516f91838d1815e6f37eb9b337244c6866607fbdd9e5cf79"
+ }
+}

@@ -411,12 +411,11 @@ RTOS ticks and rounds down. A raw value could therefore expire early. On the
 build (1 kHz tick). In the native IDF example (100 Hz tick), any value below
 10 ms became zero ticks.
 
-The examples now round each timeout up with `rtosTimeoutMs()` in
-`examples/common/RtosTimeout.h`, so no ESP-IDF wait is shorter than requested.
-Each wait can last up to two ticks longer: 51 ms for the default 50 ms at
-1 kHz, and 60 ms at 100 Hz. ESP-IDF applies the timeout to every wait inside
-one call (bus lock, each chunk, completion), so a whole call could already run
-past it. The timeout must still cover the transaction itself; at 100 kHz a
+The examples of that time rounded each timeout up, so no ESP-IDF wait was
+shorter than requested. The shared bus in `examples/common/testkit` does the
+same and also never waits less than the time of the frame. ESP-IDF applies the
+timeout to every wait inside one call (bus lock, each chunk, completion), so a
+whole call can run past it. The timeout must still cover the transaction itself; at 100 kHz a
 32-byte chunk takes about 3.2 ms on the wire. On the 2026-12-05 bench, the
 Arduino S3 build at 400 kHz passed `timeout` 1, 2, 3 and 5, and the native IDF
 S3 build at 100 kHz passed 1, 2, 3, 5 and 10: each value 30 of 30 selftests, a

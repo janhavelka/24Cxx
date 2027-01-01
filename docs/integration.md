@@ -48,11 +48,11 @@ never hold it across an EEPROM programming wait.
 If the platform counts timeouts in scheduler ticks and rounds down, as ESP-IDF's
 `i2c_master` does with `pdMS_TO_TICKS`, a raw timeout can expire before the
 requested time. A sub-tick value can even become zero ticks. Round it up so the
-platform never gives up early; the ESP32 examples use `rtosTimeoutMs()` from
-`examples/common/RtosTimeout.h`. Each rounded wait can last up to two ticks
-longer than `Config::i2cTimeoutMs`. ESP-IDF also applies the timeout to every
-wait inside one call (bus lock, each chunk, completion). An ESP32 callback is
-therefore not strictly bounded by that value.
+platform never gives up early, as `i2cWaitMs()` in
+`examples/common/testkit/testkit_i2c.h` does. ESP-IDF also applies the timeout
+to every wait inside one call (bus lock, each chunk, completion). An ESP32
+callback is therefore not strictly bounded by `Config::i2cTimeoutMs`:
+`i2cLongestMs()` in the same file gives its longest time.
 
 With `Config::nowMs`, the driver starts the programming wait at the time that it
 reads after the write callback returns. Without a clock hook, it does not know

@@ -39,10 +39,10 @@ The shared ESP32 examples wait 5 us before and after WP changes, covering the
 datasheet's 1.2 us setup/hold requirement at up to 400 kHz and 0.6 us at 1 MHz.
 WP changes are admitted only while transfers and programming waits are idle.
 Failed WP initialization leaves that control unavailable. Both frameworks use
-the same electrical recovery helper; native IDF detaches/recreates its bus and
-device handles explicitly so a controller-only reset cannot substitute for the
-chip's required START sequence. Failed recovery disables I/O until a subsequent
-successful explicit recovery, and the CLI preserves its post-recovery tWR wait.
+the same bus reset from `examples/common/testkit/testkit_i2c.h`: up to nine
+clocks while a chip holds SDA low, then START and STOP, then a new start of the
+I2C driver. A reset can end a write that was cut off, so the console waits a
+write cycle afterwards.
 
 The [detailed audit](audit-2026-09-26.md#datasheet-and-structure-recheck) records
 the remaining electrical limits and inconsistencies checked against the source.
