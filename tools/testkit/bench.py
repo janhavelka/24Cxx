@@ -75,6 +75,9 @@ def read_bench(text, needed=(), has_probe=True):
         need(isinstance(limits, list) and len(limits) == 2 and all(type(x) is int for x in limits) and limits[0] <= limits[1],
              f"ranges: {name} must be [lowest, highest] as whole numbers")
     need(all(isinstance(x, str) and x for x in bench["off"] + bench.get("select", [])), "off and select must be lists of commands")
+    for device in (bench["probe"], *bench["other_devices"]):            # data sheets write 0x4B, the console shows 0x4b
+        if isinstance(device, dict) and re.fullmatch("0[xX][0-9a-fA-F]+", str(device.get("addr"))):
+            device["addr"] = device["addr"].lower()
     return bench
 
 

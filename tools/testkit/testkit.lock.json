@@ -1,6 +1,6 @@
 {
  "version": "0.1.0",
- "commit": "ed3d75ba4bca83b5aaec15dc91cdf8fa315e119c",
+ "commit": "401ca2f4f75aab3af0ca576f393cccecc03dbe80",
  "parts": [
   "console",
   "i2c",
@@ -15,7 +15,7 @@
   "examples/common/testkit/testkit_port.h": "c2783eb5f542d57ab0494e6ed90461be6f39626515cc98224fac6133f0365ff9",
   "examples/common/testkit/testkit_program.h": "c4a738495dac99b408e440e6761bb5f4b14c74f977f76af0abe7fae8246911e8",
   "tools/testkit/__init__.py": "2288e3d3aa7a7b31cfa884a0037a0f042e7b9c63676c734683bbf4aed387fe89",
-  "tools/testkit/bench.py": "860ef4b492489db08ffc3d999b40374c08f1f7ade02991f666f1252530df44d8",
+  "tools/testkit/bench.py": "704de73ec7c7df6039c2b082176d080f83232b92c3f17baf0e465a4b5c7aaadd",
   "tools/testkit/check_copy.py": "6a044027a8207f94516f91838d1815e6f37eb9b337244c6866607fbdd9e5cf79",
   "tools/testkit/check_results.py": "80226f463d6b8ae6463c230aa2ec22dc2ca27557b8bcbe73344eeab661435d6c",
   "tools/testkit/cli.py": "eb034b4a06fe330acb92f6569526b9a9587e2841d3f1e34d6620447b0b296cc8",
@@ -24,8 +24,8 @@
   "tools/testkit/plan.py": "182d0ae776fcdfaee9306dbefe1bbf9a3037a59ee73242e88d1a0f16d7c0a6b9",
   "tools/testkit/ports.py": "b13171889f9898d4749847dec4577edfd4d8d860267678d740d55c12b9b6f785",
   "tools/testkit/records.py": "9b510814b519d8ebaed9335c490265a91eaa78fd481c7093eef33d18814b24d7",
-  "tools/testkit/runner.py": "4b4da92a97cc417d8b9f2a8aaa34fc8f4c35791004d6b1d99dc91898ca43f18d",
+  "tools/testkit/runner.py": "a6838017278640737395de896b87849b2f93af343e7b0d12c91e1704b8ff27de",
   "tools/testkit/session.py": "98be1c39c1e676a23720e299751634269aed6d95258dbfa7dd7055b476a16e8e",
-  "tools/testkit/verdict.py": "313660d5610245198a0c31ca5e824f2137bab1d036a60ea8befd850d361f8e2f"
+  "tools/testkit/verdict.py": "838dc7809c153eb91b64dd9b34d77a1d0bf23bd82c4fde9159b2d8cf5a3a20dd"
  }
 }

@@ -66,6 +66,7 @@ class Runner:
         self.last_seen = {}                 # last state that was read at all
         self.want = {}                      # state as the steps of the case should have made it
         self.put_back_once = set()          # commands that a restore already sent
+        self.stored = False                 # the open case has sent a stored or address command
         self.saved = {}                     # answers that a step kept with save
         self.places, self.soak, self.lost_answer = {}, None, None
         self.end_of_run = NEVER
@@ -118,6 +119,7 @@ class Runner:
         cls = self.plan.class_of(command)
         if role != "restore" and cls not in FREE and self.line.stop_asked():
             raise KeyboardInterrupt         # nothing more is changed, run_case puts back
+        self.stored = self.stored or cls in ONCE and role != "restore"
         if cls == "stored":
             self._count_writes(self.case or (self.open[0] if self.open else {}), step or {}, role)
         if cls not in ("read", "clears"):
@@ -201,7 +203,10 @@ class Runner:
             return bad
         if self.options.release:
             self.stop_job()
-        if self.probe() != "same":
+        chip = self.probe()
+        if chip == "silent" and self.options.release:
+            chip = self.off_and_probe()
+        if chip != "same":
             return "chip"
         if any(map(plan.writes, plan.cases)) or plan.resume or self.options.release:      # a person who names a run wants its claim gone
             try:
@@ -263,6 +268,12 @@ class Runner:
             if self.open:
                 self.cause(wrong, self.case)
         return "silent"
+
+    def off_and_probe(self):
+        """A chip that an older or broken run left measuring can refuse probe. The off commands end that."""
+        for command in self.plan.off:
+            self.line.exchange(command)
+        return self.probe()
 
     # ---------------------------------------------------------------- settings of the chip (H07, H08)
     def state(self, case, role, tries=1):
@@ -333,7 +344,7 @@ class Runner:
     def set_open(self, case, before):
         self.open, self.before, self.restore = (case, before), before, "open"
         self.now = self.want = before
-        self.put_back_once = set()
+        self.put_back_once, self.stored = set(), (case, before) == self.plan.resume     # a person wants --restore-from
 
     def moved(self, now):
         """True if a setting is not as before the first write. From then on the whole run is what must be put back."""
@@ -363,6 +374,9 @@ class Runner:
             for command in self._restore_commands(case, before, now, n):
                 cls = self.plan.class_of(command)
                 if cls in ONCE and (command in self.put_back_once or now is None):
+                    continue
+                if cls in ONCE and not self.stored:     # the content only looks different, a write could hit another place
+                    self.note(f"restore: {command!r} was not sent, this case stored nothing")
                     continue
                 if cls not in FREE | {"setting", *self.options.allow}:
                     self.note(f"restore: {command!r} was not sent, " + ("it has no row in the table" if cls == NOT_IN_TABLE else f"it needs --allow-{cls}"))
@@ -459,8 +473,14 @@ class Runner:
             names.append("verified")
         if "until" in step and not self.check(case, answer, **{**expect, "fields": step["until"]}):
             return False
-        if not self.check(case, answer, present=names, minus=self.saved[step["minus"]] if "minus" in step else None, **expect):
+        missing = {step[key] for key in ("minus", "same") if key in step} - set(self.saved)
+        if missing:
+            expect.pop("fields", None)
+        if not self.check(case, answer, present=names, minus=self.saved.get(step.get("minus")), **expect):
             return False
+        if missing:
+            self.note(f"{case['id']}: nothing to compare with, the step that saves {', '.join(sorted(missing))} failed or did not run")
+            return self.cause("skipped", case)
         if "save" in step:
             self.saved[step["save"]] = answer
         if "same" in step:
@@ -659,6 +679,10 @@ class Runner:
             book["result"] = "SKIPPED"
             self.tell(case, "SKIPPED")
             return
+        if verdict.verdict(self.causes) == verdict.FAIL and self.plan.needs(case) & ONCE:       # maybe another chip than the plan thinks, its content is not ours
+            book["not_run"] = "nothing is stored after a FAIL"
+            self.tell(case, "NOT_RUN")
+            return
         self.case, start = case, self.port.now()
         writes = self.plan.writes(case)
         ran = not writes or self.begin(case)
@@ -760,11 +784,10 @@ class Runner:
             return
         self._ask_both_addresses()
         chip, self.now = self.probe(READ_TRIES), None
+        if chip == "silent":
+            chip = self.off_and_probe()
         if chip == "same":
             self.put_back()
-        elif chip == "silent":
-            for command in self.plan.off:
-                self.line.exchange(command)
 
     def _ask_both_addresses(self):
         """After a lost answer to a new address nobody knows where the device is, so the old and the new address are asked (H06)."""

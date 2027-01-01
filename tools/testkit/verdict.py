@@ -15,7 +15,7 @@ CAUSES = {
     "no_answer": (BLOCKED, "no valid answer to version within 30 s"),
     "identity": (BLOCKED, "a field of version differs or is missing, or clean is not yes"),
     "help": (BLOCKED, "a command of the plan is missing in help, its class or confirm differs, or the console offers a permanent command"),
-    "chip": (BLOCKED, "chip absent, other chip, other address, or an old job still runs"),
+    "chip": (BLOCKED, "chip absent, other chip, other address, or an old job or measurement still runs"),
     "start": (BLOCKED, "any other fault before the first case"),
     "not_new": (BLOCKED, "permanent runner: the function is not open any more"),
     "not_confirmed": (BLOCKED, "permanent runner: wrong or no sentence"),
@@ -30,7 +30,7 @@ CAUSES = {
     "person_no": (FAIL, "the person saw something else"),
     "not_proven": (FAIL, "permanent runner: state, refused write, content or presence do not prove the step"),
     "unknown": (INCONCLUSIVE, "code as expected but effect=unknown"),
-    "skipped": (INCONCLUSIVE, "a planned case was left out by option"),
+    "skipped": (INCONCLUSIVE, "a planned case was left out by option or for lack of time, or it compares with an answer that was not saved"),
     "person_open": (INCONCLUSIVE, "no answer or no known answer of the person"),
     "unclean": (INCONCLUSIVE, "run with --allow-unclean"),
     # group B: new start of the conversation, put back, end
