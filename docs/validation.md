@@ -3,6 +3,10 @@
 The [summary](validation.md#summary) lists what was observed on the bench. The dated
 records identify the builds used in those sessions. See [software verification](validation.md#software-verification)
 for the scope of the automated tests and builds.
+All bench records on this page were made with `tools/hil_runner.py` and
+`tools/hil_bench.py` of release 1.1.1 and earlier, which are no longer in the
+repository. Runs of the present [hardware test](hardware-validation.md#hardware-test)
+are stored in `docs/hil/`.
 
 ## Summary
 

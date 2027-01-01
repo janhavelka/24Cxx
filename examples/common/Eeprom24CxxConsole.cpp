@@ -1,7 +1,3 @@
-#if __has_include("git_info.h")  // from the ESP-IDF build, PlatformIO gives the macros itself
-#include "git_info.h"
-#endif
-
 #include "Eeprom24CxxConsole.h"
 
 #include <EEPROM24Cxx/BlockingMemory.h>
@@ -15,10 +11,6 @@
 
 #include "BoardConfig.h"
 #include "MemoryBus.h"
-
-#ifndef EEPROM24CXX_GIT_COMMIT_FULL  // 40 digits, from scripts/generate_version.py
-#define EEPROM24CXX_GIT_COMMIT_FULL "unknown"
-#endif
 
 using namespace testkit;
 namespace ee = ::EEPROM24Cxx;  // the driver class has the name of its namespace
@@ -58,12 +50,12 @@ struct App {
   uint32_t transferLimit = 0;  // of the job rows, 0: none
   uint32_t request = 0;
   bool isByHand = true;
-  Call* job = nullptr;  // the command that waits as a job
   Saved saved;
   uint8_t data[BLOCK] = {};
   uint8_t other[BLOCK] = {};
 };
 std::optional<App> app;
+extern std::optional<Console> console;
 
 ee::EEPROM24Cxx& driver() { return app->driver; }
 uint32_t now() { return app->board.port.now(); }
@@ -95,8 +87,9 @@ const ee::Config& config() { return driver().isBound() ? driver().getConfig() : 
 ee::Geometry layoutOf(const ee::Config& k) { return k.variant == ee::DeviceVariant::CUSTOM ? k.customGeometry : ee::geometryFor(k.variant); }
 uint32_t cycleMs() { return config().writeCycleMs ? config().writeCycleMs : layoutOf(config()).writeCycleMs; }
 
+constexpr uint32_t WAIT_MS = 10000;  // limit of a command that needs longer than startWork() thought
 /// The driver calls this while it waits inside of a call. A stop counts after the call.
-void waitMs(uint32_t ms, void*) { app->job ? static_cast<void>(app->job->pause(ms)) : app->board.port.sleep(); }
+void waitMs(uint32_t ms, void*) { console->wait(ms, WAIT_MS); }
 void pauseFor(uint32_t ms) {
   for (const uint32_t start = now(); now() - start <= ms;) waitMs(1, nullptr);
 }
@@ -105,27 +98,21 @@ void settle() {
   for (driver().tick(now()); driver().settingsSnapshot().writeCyclePending; driver().tick(now())) waitMs(1, nullptr);
 }
 /// Regular work of the driver and the console. False: the command has to end.
-bool goesOn(Call& c) {
-  const bool on = !app->job || c.keepGoing();
+bool goesOn() {
+  const bool on = console->wait(0, WAIT_MS);
   driver().tick(now());
   return on;
 }
 
-/// Makes a job of a command, by itself if it can take longer than 100 ms (K12).
-struct Work {
-  enum Kind : uint8_t { IfLong, Job, Samples, ByHand };
-  Work(Call& c, uint64_t bytes, uint64_t writes = 0, Kind kind = IfLong) {
-    const size_t most = driver().maxReadDataBytes();
-    const uint64_t ms = bytes * 20000 / board::I2C_FREQUENCY_HZ + (most ? bytes / most * 10 : 0) + writes * (cycleMs() + 25);
-    if (ms < 100 && kind == IfLong) return;
-    const uint32_t limit = static_cast<uint32_t>(kind == ByHand ? DAY_MS : std::min<uint64_t>(10000 + 10 * ms, DAY_MS));
-    kind == Samples ? c.startSamples(limit) : c.startJob(limit);
-    app->job = &c;
-  }
-  ~Work() { app->job = nullptr; }
-  Work(const Work&) = delete;
-  Work& operator=(const Work&) = delete;
-};
+/// Makes a job of a command at its begin, by itself if it can take longer than 100 ms (K12).
+enum class Kind : uint8_t { IfLong, Job, Samples, ByHand };
+void startWork(Call& c, uint64_t bytes, uint64_t writes = 0, Kind kind = Kind::IfLong) {
+  const size_t most = driver().maxReadDataBytes();
+  const uint64_t ms = bytes * 20000 / board::I2C_FREQUENCY_HZ + (most ? bytes / most * 10 : 0) + writes * (cycleMs() + 25);
+  if (ms < 100 && kind == Kind::IfLong) return;
+  const uint32_t limit = static_cast<uint32_t>(kind == Kind::ByHand ? DAY_MS : std::min<uint64_t>(10000 + 10 * ms, DAY_MS));
+  kind == Kind::Samples ? c.startSamples(limit) : c.startJob(limit);
+}
 /// Limit of one blocking call: every write cycle in full, and a scheduler tick of 10 ms for each of up to 512 transfers.
 uint32_t callMs(size_t size) {
   const size_t most = std::max<size_t>(driver().maxWriteDataBytes(), 1);
@@ -157,9 +144,9 @@ void showBytes(Call& c, uint32_t address, const uint8_t* data, size_t size, bool
 }
 /// Calls use(address, data, size) for each piece of the range.
 template <class Use>
-Result eachPiece(Call& c, Area area, uint32_t address, size_t size, Use use) {
+Result eachPiece(Area area, uint32_t address, size_t size, Use use) {
   Result r = checked(area, address, size);
-  for (size_t at = 0; r.ok() && at < size && goesOn(c);) {
+  for (size_t at = 0; r.ok() && at < size && goesOn();) {
     const size_t n = std::min(BLOCK, size - at);
     r = answer(readAt(area, address + static_cast<uint32_t>(at), app->data, n));
     if (r.ok()) use(address + static_cast<uint32_t>(at), app->data, n);
@@ -169,21 +156,21 @@ Result eachPiece(Call& c, Area area, uint32_t address, size_t size, Use use) {
 }
 template <Area AREA, bool IS_TEXT = false>
 Result read(Call& c) {
-  const Work work(c, number(c, 1));
-  return eachPiece(c, AREA, number(c, 0), number(c, 1), [&c](uint32_t at, const uint8_t* data, size_t n) { showBytes(c, at, data, n, IS_TEXT); });
+  startWork(c, number(c, 1));
+  return eachPiece(AREA, number(c, 0), number(c, 1), [&c](uint32_t at, const uint8_t* data, size_t n) { showBytes(c, at, data, n, IS_TEXT); });
 }
-Result crcOf(Call& c, uint32_t address, size_t size, uint32_t& crc) {
+Result crcOf(uint32_t address, size_t size, uint32_t& crc) {
   if (size <= BLOCK) return answer(app->memory.crc32(address, size, crc, callMs(size)));
   uint32_t state = 0xFFFFFFFF;
-  const Result r = eachPiece(c, Area::Memory, address, size, [&state](uint32_t, const uint8_t* data, size_t n) { state = ee::memory::crc32Update(state, data, n); });
+  const Result r = eachPiece(Area::Memory, address, size, [&state](uint32_t, const uint8_t* data, size_t n) { state = ee::memory::crc32Update(state, data, n); });
   crc = ~state;
   return r;
 }
 Result crc(Call& c) {
-  const Work work(c, number(c, 1));
+  startWork(c, number(c, 1));
   uint32_t value = 0;
-  const Result r = crcOf(c, number(c, 0), number(c, 1), value);
-  if (goesOn(c)) r.ok() ? c.hexValue("crc32", value, 8) : c.notRead("crc32", r);
+  const Result r = crcOf(number(c, 0), number(c, 1), value);
+  if (goesOn()) r.ok() ? c.hexValue("crc32", value, 8) : c.notRead("crc32", r);
   return r;
 }
 
@@ -263,7 +250,7 @@ void explain(Call& c, const Order& o, size_t base, const TransferResult& t) {
 /// One call of the driver for each page, so that a stop counts before the next one.
 Result writeAll(Call& c, const Order& o, size_t& done) {
   Result r;
-  for (done = 0; r.ok() && done < o.size && goesOn(c);) {
+  for (done = 0; r.ok() && done < o.size && goesOn();) {
     const size_t rest = o.size - done;
     const size_t page = o.area == Area::Page ? rest : driver().pageRemaining(o.address + static_cast<uint32_t>(done));
     const size_t n = o.once ? rest : std::min({rest, page, driver().maxWriteDataBytes()});
@@ -281,7 +268,7 @@ size_t writesFor(size_t size) { return size / std::max<size_t>(driver().maxWrite
 Result write(Call& c, const Order& o) {
   Result r = checked(o.area, o.address, o.size);
   if (!r.ok()) return r;
-  const Work work(c, 2 * uint64_t{o.size}, writesFor(o.size));
+  startWork(c, 2 * uint64_t{o.size}, writesFor(o.size));
   const uint32_t before = app->bus.counters.writes;
   size_t done = 0;
   r = writeAll(c, o, done);
@@ -410,12 +397,12 @@ Result uniqueId(Call& c) {
 
 // ---------------------------------------------------------------- driver
 Result init(Call& c) {
-  const Work work(c, 0, 1);
+  startWork(c, 0, 1);
   settle();
   return answer(app->memory.begin(app->next));
 }
 Result bind(Call& c) {
-  const Work work(c, 0, 1);
+  startWork(c, 0, 1);
   settle();
   return answer(app->memory.bind(app->next));
 }
@@ -427,6 +414,7 @@ Result probe(Call& c) {
   settle();
   const Result r = answer(driver().probe());
   c.hexValue("addr", config().i2cAddress, 2);
+  c.value("model", driver().variantName());
   c.value("identity", r, "none");
   return r;
 }
@@ -435,7 +423,7 @@ Result recover(Call&) {
   return answer(driver().recover());
 }
 Result ready(Call& c) {
-  const Work work(c, 0, 1);
+  startWork(c, 0, 1);
   return answer(app->memory.waitUntilReady(callMs(0)));
 }
 Result forget(Call& c) {
@@ -500,6 +488,7 @@ Result settings(Call& c) {
   c.value("scl", board::I2C_SCL);
   c.value("clock_hz", board::I2C_FREQUENCY_HZ);
   c.value("wp_pin", board::WP_PIN);
+  c.value("job_limit_ms", app->transferLimit);
   return {};
 }
 Result later(Call& c) {
@@ -548,11 +537,11 @@ Result setPointerReads(Call& c) {
 
 // ---------------------------------------------------------------- bus
 Result scan(Call& c) {
-  const Work work(c, 0, 1, Work::Job);
+  startWork(c, 0, 1, Kind::Job);
   settle();
   size_t found = 0;
   Result r;
-  for (uint8_t device = 0x08; device <= 0x77 && r.ok() && goesOn(c); ++device) {
+  for (uint8_t device = 0x08; device <= 0x77 && r.ok() && goesOn(); ++device) {
     const I2cResult answered = app->bus.transfer(device, nullptr, 0, nullptr, 0, config().i2cTimeoutMs);
     if (answered.cause == I2cCause::Nack) continue;
     r = answer(answered);
@@ -604,7 +593,7 @@ Result rawWrite(Call& c) {
   const size_t pointer = putPointer(number(c, 1), tx);
   if (!pointer) return pointerTooLong();
   const size_t size = c.hex(2, tx + pointer, sizeof(tx) - pointer);
-  const Work work(c, 0, 1);
+  startWork(c, 0, 1);
   settle();
   const I2cResult r = app->bus.transfer(device, tx, pointer + size, nullptr, 0, config().i2cTimeoutMs);
   driver().invalidateDeviceState();
@@ -625,7 +614,7 @@ Result freeBus() {
   return answer(Status::Error(Err::I2C_BUS, r.lines == I2cLines::SdaLow ? "SDA stays low" : r.lines == I2cLines::SclLow ? "SCL stays low" : "The I2C driver did not start", r.driver));
 }
 Result busReset(Call& c) {
-  const Work work(c, 0, 1);
+  startWork(c, 0, 1);
   const Result r = freeBus();
   c.effect(r.ok() ? Effect::Changed : Effect::Unknown);
   c.verified(r.ok());
@@ -664,17 +653,17 @@ Result setProtect(Call& c) {
 void showTransfer(Call& c, const TransferResult& t) {
   c.value("kind", ee::transferKindName(t.kind));
   c.value("state", ee::transferStateName(t.state));
-  c.value("done", t.bytesCompleted);
-  c.value("accepted", t.bytesAccepted);
-  c.value("skipped", t.bytesSkipped);
-  c.value("verified", t.bytesVerified);
+  c.value("bytes_done", t.bytesCompleted);
+  c.value("bytes_accepted", t.bytesAccepted);
+  c.value("bytes_skipped", t.bytesSkipped);
+  c.value("bytes_verified", t.bytesVerified);
   c.value("commit", ee::writeCommitName(t.writeCommit));
 }
 /// Holds the transfer until "job step" and "job go" have moved it to its end.
 Result drive(Call& c, const Status& admitted, const Order& o = {Area::Memory, 0, 0, nullptr}) {
   if (!admitted.ok()) return answer(admitted);
   app->isByHand = true;
-  const Work work(c, 0, 0, Work::ByHand);
+  startWork(c, 0, 0, Kind::ByHand);
   while (driver().isTransferBusy() && c.pause(app->isByHand ? 20 : 1)) {
     app->isByHand ? driver().tick(now()) : static_cast<void>(driver().pollTransfer(app->request, now(), 1));
   }
@@ -727,7 +716,9 @@ Result jobState(Call& c) { return drive(c, driver().requestReadIdentificationLoc
 
 Result jobStep(Call& c) {
   const Status s = driver().pollTransfer(app->request, now(), number(c, 0));
-  showTransfer(c, driver().transferSnapshot());
+  const TransferResult t = driver().transferSnapshot();
+  showTransfer(c, t);
+  c.verified(t.writeCommit == WriteCommit::VERIFIED);
   return answer(s);
 }
 Result jobGo(Call&) {
@@ -751,7 +742,7 @@ Result selftest(Call& c) {
   Result r = checked(Area::Memory, 0, 0);
   if (!r.ok()) return r;
   const uint32_t capacity = driver().capacityBytes();
-  const Work work(c, 2 * uint64_t{capacity}, 0, Work::Samples);
+  startWork(c, 2 * uint64_t{capacity}, 0, Kind::Samples);
   const auto check = [&c](const char* name, const Result& result) {
     c.sample(result);
     c.value(name, result.ok() ? "ok" : result.name);
@@ -759,9 +750,9 @@ Result selftest(Call& c) {
   };
   check("presence", answer(driver().probe()));
   uint32_t first = 0, second = 0;
-  r = crcOf(c, 0, capacity, first);
-  if (r.ok()) r = crcOf(c, 0, capacity, second);
-  if (!goesOn(c)) return {};
+  r = crcOf(0, capacity, first);
+  if (r.ok()) r = crcOf(0, capacity, second);
+  if (!goesOn()) return {};
   if (r.ok() && first != second) r = {"DIFFERENT", -1, 0, "two reads of the memory differ"};
   check("memory", r);
   if (r.ok()) c.hexValue("crc32", first, 8);
@@ -778,9 +769,9 @@ Result stress(Call& c) {
   Result r = checked(Area::Memory, 0, ROW_BYTES);
   if (!r.ok()) return r;
   const uint32_t count = number(c, 0), capacity = driver().capacityBytes();
-  const Work work(c, 2 * ROW_BYTES * uint64_t{count}, count, Work::Samples);
+  startWork(c, 2 * ROW_BYTES * uint64_t{count}, count, Kind::Samples);
   Samples samples("read_ms", 0, "ms");
-  for (uint32_t i = 0; i < count && goesOn(c); ++i) {
+  for (uint32_t i = 0; i < count && goesOn(); ++i) {
     const uint32_t start = now();
     r = readTwice(Area::Memory, static_cast<uint32_t>(i * ROW_BYTES % capacity), ROW_BYTES);
     c.sample(samples, r, now() - start);
@@ -816,7 +807,7 @@ Result testWrite(Call& c) {
   if (s.size) return {"NOT_RESTORED", -1, static_cast<int32_t>(s.address), "an earlier test must be put back first, see restore"};
   Result r = checked(AREA, address, size);
   if (!r.ok()) return r;
-  const Work work(c, (rounds + 2) * uint64_t{size} * 2, (rounds + 1) * uint64_t{writesFor(size)}, Work::Samples);
+  startWork(c, (rounds + 2) * uint64_t{size} * 2, (rounds + 1) * uint64_t{writesFor(size)}, Kind::Samples);
   const uint32_t before = app->bus.counters.writes;
   r = answer(readAt(AREA, address, s.bytes, size));
   if (!r.ok()) return r;
@@ -826,7 +817,7 @@ Result testWrite(Call& c) {
   s.address = address;
   s.size = size;
   uint32_t noise = app->board.port.random();
-  for (uint32_t round = 0; round < rounds && r.ok() && goesOn(c); ++round) {
+  for (uint32_t round = 0; round < rounds && r.ok() && goesOn(); ++round) {
     for (size_t i = 0; i < size; ++i) {
       noise = noise * 1664525 + 1013904223;
       app->data[i] = static_cast<uint8_t>(round % 2 ? ~app->data[i] : noise >> 24);  // each bit both ways
@@ -847,7 +838,7 @@ Result restore(Call& c) {
   if (!driver().isBound() || s.variant != config().variant || s.device != config().i2cAddress) {
     return {"OTHER_MEMORY", -1, s.device, "init with the model and address of the test first"};
   }
-  const Work work(c, 4 * uint64_t{s.size}, writesFor(s.size));
+  startWork(c, 4 * uint64_t{s.size}, writesFor(s.size));
   const uint32_t before = app->bus.counters.writes;
   const Result r = putBack();
   c.restored(r.ok());
@@ -958,7 +949,7 @@ static_assert(firstBadRow(TABLE) == -1);
 
 // ---------------------------------------------------------------- start
 constexpr std::string_view GIT_STATUS = EEPROM24CXX_GIT_STATUS;
-constexpr Identity ME = {"EEPROM24Cxx", EEPROM24CXX_VERSION_STRING, EEPROM24CXX_GIT_COMMIT_FULL,
+constexpr Identity ME = {"EEPROM24Cxx", EEPROM24CXX_VERSION_STRING, EEPROM24CXX_GIT_COMMIT,
                          GIT_STATUS == "clean" ? "yes" : GIT_STATUS == "dirty" ? "no" : "unknown", "24Cxx", "none"};
 std::optional<Console> console;
 
@@ -979,6 +970,8 @@ void startConsole(const Board& given) {
   app->bus.report = [](Effect effect) { console->effect(effect); };
   app->bus.attach(app->next);
   app->next.nowMs = [](void*) { return now(); };
+  app->next.variant = board::MODEL;
+  app->next.i2cAddress = board::I2C_ADDRESS;
   app->next.i2cTimeoutMs = board::I2C_TIMEOUT_MS;
   app->next.maxTxBytes = ee::MAX_TRANSPORT_TX_BYTES;
   app->next.supportsCurrentAddressRead = true;

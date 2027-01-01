@@ -1,203 +1,101 @@
 # Hardware validation
 
-Use this guide to plan a serial qualification run or a manual fault test.
-The [validation results](validation.md#summary) cover a single ESP32-S3 board
-with a ZD24C02B-MAGMT. Bench tests on December 4–5, 2026 exercised both
-examples. On December 7–8 the Arduino example also completed a 24-hour
-read-only soak. All observations came from the serial console.
-The [bench checklist](hardware-validation.md#bench-coverage) identifies the electrical, WP,
-power-loss and other trials that still need separate hardware evidence.
+This guide has the hardware test of a board, the settings of its serial port,
+the manual fault procedures and the [bench checklist](hardware-validation.md#bench-coverage)
+of what still needs hardware evidence. The [validation results](validation.md#summary)
+cover a single ESP32-S3 board with a ZD24C02B-MAGMT so far.
 
-| Tool | Use |
+## Hardware test
+
+`tools/run_24cxx_hil.py` sends commands to the [console](../examples/README.md) of
+a board, compares the answers with what the data sheet and the settings demand,
+puts back everything it changed and ends with a verdict. It needs Python 3.11
+and `pyserial`, and a repository checkout. It does not flash.
+
+1. Commit, then build and flash an example for the memory that is on the board.
+   Its type and base address are the
+   [build defines](../examples/README.md#build-and-flash) `EEPROM24CXX_MODEL` and
+   `EEPROM24CXX_I2C_ADDRESS`, so the firmware has them after each restart too.
+   The commit of the firmware must be the one of the checkout.
+2. Copy `docs/hil/bench.example.json` to a place outside
+   of the repository and describe your board, see the
+   [table below](hardware-validation.md#bench-file).
+3. Look at the plan. This opens no port and shows every command, its limit, the
+   wanted answer and the number of writes for one page:
+
+   ```sh
+   python tools/run_24cxx_hil.py --bench bench.json --dry-run --full
+   ```
+
+4. Close other programs that use the port, then run it. The first line only
+   reads. `--full` allows all classes of commands that the bench file allows.
+
+   ```sh
+   python tools/run_24cxx_hil.py --bench bench.json --framework arduino --port COM5
+   python tools/run_24cxx_hil.py --bench bench.json --framework arduino --port COM5 --full
+   ```
+
+   For the ESP-IDF example say `--framework esp-idf`. At 100 kHz a full run takes
+   about 2 minutes with a ZD24C02B and about 6 minutes with 128 KiB.
+
+| Plan | Writes | Tests |
+| --- | --- | --- |
+| `normal` | The first 64 bytes of `scratch`, at most 77 times to one page | All commands for the memory, the driver and the bus, each setting of the driver with two values, refused commands, cancelled and timed out jobs, an address where nobody is, a bus reset, noise with write-back and two soaks. A CRC shows that no other byte has changed |
+| `--plan id_page` | The first 32 bytes of the Identification Page | The commands of that page, for a part that has one. A CRC shows that the memory has not changed |
+
+No plan can lock the Identification Page. The lock has its
+[own example and script](field-helpers.md#example-for-the-permanent-lock).
+
+| Verdict | Exit code | Meaning |
+| --- | --- | --- |
+| PASS | 0 | All cases that were allowed ran and were good, everything is as before |
+| FAIL | 1 | The board, the memory or the library did something wrong |
+| BLOCKED | 2 | Nothing was tested, for example other firmware or a wrong option |
+| INCONCLUSIVE | 3 | Nobody can tell, for example after Ctrl+C or a lost port |
+
+Each run makes a folder in `hil_logs/` with `result.json` (cases, causes, what
+was not tested) and `raw.log` (every line of the port). After a failed case the
+runner puts the old bytes and settings back and goes on. Ctrl+C once does that
+too. If a run was killed, the board stays claimed and the next one says what to
+do: `--restore-from FOLDER` puts back what the killed run left changed. Store the
+newest full run on a board as `docs/hil/<run_id>.json`.
+
+For a longer soak give its length. Without `--full` it only reads:
+
+```sh
+python tools/run_24cxx_hil.py --bench bench.json --framework arduino --port COM5 --soak-seconds 86400
+```
+
+With `--full` each cycle also writes four times to the scratch pages. The runner
+refuses a run with more than 1 % of the write cycles of the data sheet, unless
+`--max-writes` allows more.
+
+### Bench file
+
+| Key | What to write |
 | --- | --- |
-| `tools/hil_runner.py` | Qualification campaign: read-only by default, with an optional rejection matrix and scratch suites, then an optional timed read-only soak |
-| `tools/hil_bench.py` | Longer bench runs: benchmark, fault procedures, mixed write/read soak and timeout sweep |
-| `tools/hil_flash.py` | Writes one image with esptool |
+| `board` | The six digits that `version` shows for your board |
+| `label` | Your own name for the board |
+| `target` | The chip: `esp32s3` or `esp32s2` |
+| `dtr` | `true` only for Arduino on an ESP32-S2, see [the port settings](hardware-validation.md#usb-and-console-settings) |
+| `part`, `part_proof` | Name, package and marking as you read them on the chip. A 24Cxx has no register for its name, so the proof stays `person` |
+| `probe` | Base address and model as `probe` of the console shows them |
+| `supply_mv`, `wiring` | Voltage in mV, pins, pull-ups and the level of the write protect pin, which must be low |
+| `other_devices` | Every other address on the bus that `scan` shows, for example `{"name": "clock", "addr": "0x68", "general_call_ok": true}`, else `[]`. `general_call_ok` says that the device takes a bus reset without harm, the class `bus` needs that |
+| `allowed_classes` | Remove `stored` for a memory that must not be written, `bus` if nobody may reset the bus |
+| `scratch` | At least 64 bytes that you can lose if the power fails during the test, best over a page border and for a large memory over a bank border |
+| `ranges` | Lowest and highest time in ms of one double read of 32 bytes, about 8 at 100 kHz |
+| `operator` | Your initials |
 
-The runner and the bench tool speak the console of release 1.1.1. They do not
-work with the console that the examples have now, and their next version comes
-later. To use them, build the examples of tag `v1.1.1`. Until then this guide
-has two kinds of commands: the sections of the two tools use the words of 1.1.1,
-the [manual procedures](hardware-validation.md#manual-scheduler-and-fault-procedures)
-and the [checklist](hardware-validation.md#bench-coverage) those of the
-[new console](../examples/README.md).
+`format`, `format_version`, `baud` and `off` stay as they are.
 
-Each tool needs an explicit port for live use and never guesses one. Live runs need
-`pyserial` in the host Python environment; flashing needs esptool. Close other
-serial monitors first.
+### Tests on the PC
 
-## Serial qualification runner
-
-`tools/hil_runner.py` runs the shared Arduino/native-IDF CLI with bounded serial
-deadlines and records a transcript, machine-readable `report.json` and readable
-`report.md` in a new output directory. It requires an explicit model and strapped
-address and checks these against the active firmware configuration; it never
-identifies an unknown chip by writing. Review the procedure without opening a
-port:
-
-```powershell
-python tools/hil_runner.py --dry-run --model zetta --address 0x50 --out build-hil
-```
-
-For a live run, flash the appropriate example separately, confirm the
-configured model/pins, and leave the CLI idle with `job auto 1` and
-`deadline 0`. The runner has no bind option and the examples start at 0x50: on
-a board strapped elsewhere, first stage the target with `end`, `model <name>`,
-`addr <base>` and `begin` in a terminal, or run a `tools/hil_bench.py` mode with
-`--bind`, after every reset. Substitute the actual port and board metadata:
-
-```powershell
-python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --board ESP32-S3 --chip ZD24C02B-MAGMT --voltage 3.3 --bus-hz 100000 --firmware YOUR_FLASHED_COMMIT
-```
-
-The default campaign reads the full array, saves `array-before.bin`, compares
-firmware CRC/selftest results against those independently captured bytes, and
-exercises discovery, presence, current-address access, read stress and watch.
-It finishes with another independent full-array comparison, including in the
-read-only campaign, and records heap/console telemetry where available.
-It does not program EEPROM or change WP, reset the bus, upload firmware or
-deliberately pulse DTR/RTS for a reset. Control-line states are set before opening
-the port: DTR defaults to zero (`--dtr 1` for Arduino S2), RTS stays zero. Drivers
-or USB-UART hardware may still glitch these lines during open; check the board.
-Current reads are skipped only when the adapter explicitly reports that capability
-unavailable. `--board`, `--chip`, `--voltage` and `--firmware` are operator
-records; `--bus-hz` is compared with the configured frequency that `bus`
-reports, not measured. Separate optional requirements compare the actual
-`version` response before device tests:
-
-```powershell
-python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --include-guards --expect-version 1.1.1 --expect-target esp32s3 --expect-framework Arduino-ESP32 --require-run
-```
-
-Use the version/framework/target emitted by the intended build (`Arduino-ESP32`
-or `native-esp-idf`). `--expect-commit` accepts 7..40 hex digits and compares
-their common prefix with the reported SHA; it cannot prove digits absent from an
-abbreviated firmware SHA. `--expect-clean` requires a reported clean source tree.
-Unknown identity never satisfies an explicit requirement. Builds without
-injected Git metadata, such as the native IDF example built with `idf.py`,
-report unknown and cannot satisfy those Git requirements. These checks compare firmware
-declarations; they do not independently inspect flash contents or certify
-physical part markings.
-
-`--include-guards` adds 30 invalid read-only commands covering parser, argument
-count and range boundaries. Each must report the expected rejection; settings,
-health and physical transfer counters must remain exactly unchanged across the
-matrix. No programming or configuration command is included. Help and size/page
-diagnostics are also checked for their required content and selected geometry.
-
-Programming requires a separate explicit opt-in and a scratch window of
-1..256 bytes inside the configured array. Choose disposable contents, make WP
-writable explicitly, and retain an independent programmer dump. This example
-crosses several Zetta eight-byte page boundaries:
-
-```powershell
-python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --allow-write --scratch-address 7 --scratch-length 64 --scratch-rounds 3
-```
-
-Before the first write, the runner verifies the scratch preimage against the
-full-array capture and flushes `scratch-preimage.bin` and its metadata to disk.
-It rechecks that saved byte image before every programming procedure.
-It runs `rw_suite`, `xfer_demo`, `stress_mix`, `randbench` and `typed_demo`,
-requiring every named check, expected operation count, correlated completion,
-coherent accepted/completed/verified counts, write-commit and stage evidence,
-and verified restoration. Duplicate evidence fields are rejected.
-
-The runner checks one `changed-update` followed by one `unchanged-update` in
-`rw_suite` and in each round of `stress_mix`. Each update must cover the full
-scratch window. Its write, comparison, verification and named check must
-follow the transfer in sequence within the same command session. A changed
-update can skip matching chunks. An unchanged update must compare, skip and
-verify every byte with zero bytes accepted for writing. Contradictory evidence
-fails the step and stops the campaign. See the
-[offline reproduction and fix](audit-review-2026-12-29.md).
-
-Typed testing requires at least 28 authorized bytes;
-smaller windows explicitly report it as skipped. Each suite is followed by an
-independent scratch comparison; a final full-array comparison detects changes
-outside the selected window. The default random/mixed repetition count is
-three; increase `--scratch-rounds` deliberately because every write consumes
-endurance. `--long-timeout` (default 180 s) bounds each complete asynchronous
-host command and must suit the fitted geometry, serial speed and chosen
-repetition counts. With `--include-guards`, a whole-array window gives the
-81-step campaign recorded on 2026-12-04.
-
-Any failure stops the campaign without retry or automatic restoration.
-If the host cannot establish a complete response because of a missing
-completion, reset or serial failure, the outcome is `INCONCLUSIVE`.
-A complete response with missing or contradictory evidence, or an explicit
-firmware failure, produces `FAIL`. `PASS`
-means the recorded serial procedure met its checks. It does not establish
-electrical timing, retention, endurance or power-cut behavior. Dry runs are
-`NOT_RUN`, and reports retain skipped/not-run procedures. Exit codes are zero
-for PASS/NOT_RUN, one for FAIL and two for INCONCLUSIVE. `--require-run` returns
-two for NOT_RUN as well, so automation cannot mistake a dry run for execution.
-
-Reports use schema version 2 and record effective options, exact argument vector,
-Python/OS/pyserial versions, host checkout commit/tree, runner/helper SHA-256
-hashes, observed firmware identity, and start/finish times. Host provenance is
-separate from firmware identity. Results are atomically checkpointed before and
-after each finite command; capture failure prevents the next command. JSON is
-authoritative if its Markdown summary is stale. Accept a completed qualification
-only when `outcome` is `PASS` **and** `finalized` is true, with the requested scope
-and any soak duration satisfied. An interrupted process can leave an earlier
-phase's PASS checkpoint with `finalized: false`. Skipped scratch tests and separate
-physical WP, electrical, power-cut/retention and USB/stuck-bus trials remain
-explicitly SKIPPED/NOT_RUN; a serial PASS does not turn them into hardware evidence.
-
-After an interrupted scratch procedure, inspect `job`, `scratch`, `health` and
-the affected bytes before explicitly choosing `restore confirm`. Retained RAM
-backup is lost on reset; the saved external preimage remains available for
-operator-directed recovery. Never send further commands while another tool
-owns the serial port or the previous line may be only partly transmitted.
-
-## Timed read-only soak
-
-After a successful finite campaign, `--soak-hours` (or `--soak-seconds`) starts
-a timed read-only phase. Maximum duration is seven days; `--soak-interval`
-sets the positive pause between cycles, default one second. Preview first:
-
-```powershell
-python tools/hil_runner.py --dry-run --model zetta --address 0x50 --out build-hil --soak-hours 24
-python tools/hil_runner.py --port COM5 --model zetta --address 0x50 --out build-hil --soak-hours 24 --board ESP32-S3 --firmware YOUR_FLASHED_COMMIT
-```
-
-Each cycle compares a rotating up-to-256-byte read with `array-before.bin`,
-checks a whole-array CRC against that same preimage, and samples idle job state,
-health, heap, physical transfer counters and console. Newly tracked bus failures,
-unexpected physical writes, content mismatch, console loss or counter regression
-stop the run. The saved baseline's SHA-256 must still match the finite campaign
-before the soak starts. Optional heap/console data are skipped
-only on an explicit `UNSUPPORTED` reply; disappearing supported telemetry fails.
-Heap samples record initial, lowest and last free space plus minimum-free and
-largest-block values; they do not automatically classify every allocation as a
-leak. Optional `--min-free-heap BYTES` and `--max-heap-drop BYTES` enforce a minimum
-current free heap and maximum drop from the first preflight sample, during both
-finite and soak phases. Choose limits for the application. Requesting either
-limit makes unavailable heap telemetry a
-failure. Minimum-ever-free remains separate evidence. A stall counter is recorded
-separately from actual dropped bytes.
-
-The soak phase never writes, even if the preceding finite campaign was authorized
-with `--allow-write`. There is one in-flight command, no automatic reconnect,
-reset, replay or post-failure cleanup. A cycle admitted before the duration ends
-finishes under the per-command deadlines; actual elapsed time and overrun are
-reported. Choose `--long-timeout` for the fitted capacity and serial throughput.
-
-`report.json` contains fixed-size aggregates (cycles, bytes, latency for each of
-the seven command families, the slowest command, heap, console and failure
-evidence). It records requested duration, elapsed time and `duration_met`, and is
-atomically checkpointed at startup, after a cycle when 30 seconds have elapsed
-since the last checkpoint, and on exit. A killed process may leave
-`RUNNING` or an unfinalized checkpoint; neither is a completed pass. Finite steps
-and soak checkpoints print progress unless `--quiet` is selected.
-`soak-events.jsonl` and `soak-transcript.txt` each
-retain current and previous 8 MiB segments, bounding soak logs to 32 MiB total.
-Rotation deliberately discards older detailed records; the finite campaign,
-preimages and aggregate report remain separate. Disk/capture/close errors make
-the run inconclusive unless a failure was already established, in which case
-`FAIL` is preserved. A 24-hour run passed on the Arduino S3 example at 100 kHz
-on 2026-12-08 (see [validation results](validation.md#runners-24-hour-read-only-soak-2026-12-07-to-2026-12-08)).
-The 8-hour bench soaks used the separate, programming `hil_bench.py soak` mode.
+CTest builds the console of the examples as a program with a model of the memory
+and runs both plans against it, once good and then with more than 30 faults of
+the memory, the board and the answers. None of these may end as PASS
+(`tools/test_run_24cxx_hil.py`). The script and the plan are checked by that, not
+the hardware.
 
 ## USB and console settings
 
@@ -232,13 +130,11 @@ For a physical long-run qualification:
 
 1. Use stable board power and a known data cable, record the USB topology and
    port, and close every other serial monitor. Record the host's suspend and USB
-   power-saving settings; keep it awake for the planned run. The runner does not
-   modify OS power policy.
-2. Run a finite read-only campaign and inspect `version`, `settings` and `scan`.
-   Confirm framework, board, layout, the address of each bank and no loss.
-3. Run a 24-hour read-only soak, then inspect baseline integrity, heap trend,
-   latency, loss counters, resets, completed cycles and actual duration. Repeat
-   on each intended framework/board, bus speed and hub/cable setup.
+   power-saving settings; keep it awake for the planned run.
+2. Run the hardware test without options, it only reads.
+3. Run it with `--soak-seconds 86400`, then look at the soak in `result.json` and
+   for lost lines in `raw.log`. Repeat on each intended framework/board, bus
+   speed and hub/cable setup.
 4. Separately pause host reads during a long read and confirm ordered continuation
    and bounded owner activity. Test disconnect/reconnect and control-line changes
    while observing power, resets and a bus trace. A disconnected runner must stop;
@@ -256,12 +152,9 @@ and [SDK console configuration](https://github.com/espressif/esp-idf/blob/v5.5.5
 
 Run these on the same disposable region with an external backup. Capture
 terminal results and physical bus traces together; these deliberately failing
-procedures are separate from the runner's successful campaign.
-`tools/hil_bench.py procedures` automates the scheduler and recovery checks
-on a working bus with the console of 1.1.1. The `bench` mode also exercises the Zetta pointer wrap
-when the entire chip is authorized for programming. WP, disconnects, injected
-faults and recovery from stuck lines require separate trials. Neither mode
-captures bus traces.
+procedures are separate from the hardware test. That one covers all rows of the
+table on a working bus except WP and the disconnect, but it captures no bus
+traces.
 
 | Procedure | Commands/actions | Required observation |
 | --- | --- | --- |
@@ -278,96 +171,6 @@ captures bus traces.
 `writecycle` cannot shorten the wait of the layout. GPIO pins and bus frequency
 are build defines; `settings` shows them. Repeat a campaign after each
 intentional clock/adapter change.
-
-## Bench tools
-
-`tools/hil_bench.py` runs longer bench checks with the runner's serial framing
-and evidence checks. It has four modes:
-
-| Mode | What it does |
-| --- | --- |
-| `bench` | Scans, full reads, selftests, supported current reads and read stress. A write window adds verified fills, `wverify` (which can cross pages), equal and one-byte-change `uverify`, and scratch suites followed by full reads. The Zetta pointer wrap requires the whole array and current-read support. `typed_demo` runs for windows of at least 28 bytes, at both ends if distinct. |
-| `procedures` | The [manual procedures](hardware-validation.md#manual-scheduler-and-fault-procedures) without WP and disconnects: admission and stepping, cancel and owner timeout during programming, deadline, timed wait and chunk limits, equal update, command coverage, `stop`, `recover` and `iface_reset`. `--absent-address`, `--tight-timeout-ms` and `--alt-model` add the absent-target NACK/OFFLINE, tight-timeout and same-capacity profile procedures. |
-| `soak` | A seeded random mix of fills, writes, updates, scratch suites, stress, selftests and partial reads for `--seconds` or `--hours`. A full read follows every programming step. Scan, health and counters are checked every `--scan-interval` seconds (default 300). |
-| `timeouts` | For each `--timeouts` value (default 1,2,3,5), rebinds with that transaction timeout and runs selftests and a read stress, counting failures and framework core logs such as `[E][esp32-hal-i2c-ng.c:372]`. With a write window it also runs a verified fill. Then restores the original timeout. |
-
-Every mode needs `--port`, `--model`, `--address` and `--out`; nothing is
-guessed. The CLI must already be bound to that model and address, or `--bind`
-stages them and runs `begin` first. `--expect-acks` gives the exact full-scan
-ACK set; without it, every scan must match the first. `--bus-hz` checks the
-configured `bus` frequency.
-
-Programming uses the runner's opt-in: `--allow-write` with `--scratch-address`
-and `--scratch-length` (1..256 bytes). Without it, `bench`, `procedures` and
-`timeouts` skip their programming steps, the tool refuses any programming
-command before sending it, and the final `xfer_stats` must show no physical
-write. `soak` always needs the opt-in. Every mode saves the whole array as
-`array-before.bin` right after its preflight checks, before any programming.
-After a completed run that sent programming commands, the tool uses
-`uverify` if its expected window contents differ from the original. It then
-reads and compares the entire array with the saved image. Read-only runs
-finish by checking idle state, health, counters and available telemetry.
-
-A failed check normally stops the run without retry or automatic restoration.
-The timeout sweep records selftest and stress failures and continues collecting
-measurements, but the final outcome is still `FAIL`. A failed verified fill
-stops the sweep immediately. An interrupted procedure can leave automatic
-polling disabled, a deadline, changed limits, timeout, address or model, or
-a retained backup. Inspect `job`, `deadline`, `settings` and `scratch` before
-continuing.
-
-These commands follow the 2026-12-05 runs on the bench board, a ZD24C02B
-strapped at 0x54 on a bus shared with devices at 0x2A, 0x3C, 0x4B, 0x50 and
-0x51, without the operator labels and with the default 100 kHz build in
-`--bus-hz` (the Arduino runs used a 400 kHz build). Use your own port, address,
-clock and ACK set. The examples start at the driver default 0x50, so `--bind`
-is needed once after each reset:
-
-```powershell
-python tools/hil_bench.py bench --port COM5 --model zetta --address 0x54 --bind --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --bus-hz 100000 --out build-hil
-python tools/hil_bench.py bench --port COM5 --model zetta --address 0x54 --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --bus-hz 100000 --out build-hil --allow-write --scratch-address 0 --scratch-length 256 --scratch-rounds 10
-python tools/hil_bench.py procedures --port COM5 --model zetta --address 0x54 --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --bus-hz 100000 --out build-hil --allow-write --scratch-address 0 --scratch-length 256 --absent-address 0x55 --alt-model 24c02 --tight-timeout-ms 1
-python tools/hil_bench.py timeouts --port COM5 --model zetta --address 0x54 --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --bus-hz 100000 --out build-hil --allow-write --scratch-address 0 --scratch-length 256 --timeouts 1,2,3,5,10
-python tools/hil_bench.py soak --port COM5 --model zetta --address 0x54 --expect-acks 0x2A,0x3C,0x4B,0x50,0x51,0x54 --bus-hz 100000 --out build-hil --allow-write --scratch-address 0 --scratch-length 256 --hours 8
-```
-
-Each run creates a new `bench-<mode>-<time>-<id>` directory under `--out` with
-`report.json` (checks, metrics, failure, host provenance), `transcript.txt` and
-`array-before.bin`; `soak` keeps rotating `soak-transcript.txt` and
-`soak-events.jsonl` instead of a transcript. There is no Markdown report or dry
-run. Exit codes match the runner: 0 PASS, 1 FAIL, 2 INCONCLUSIVE. The results are
-serial evidence only; they do not measure bus timing, WP, retention or
-endurance.
-
-`tools/hil_flash.py` writes one image with esptool `write_flash` at `--offset`
-(default 0x0) on an explicit port, and returns esptool's exit status, or 2 if
-esptool cannot be started. It runs `python -m esptool` with the current
-interpreter or the one given by `--python`; `--esptool` names an esptool script
-(run with that interpreter) or executable instead. `--after` defaults to
-esptool's `hard_reset`; use `watchdog_reset` only for a board that a USB reset
-leaves in download mode (see the [board notes](hardware-validation.md#bus-clock-timeout-and-board-notes)).
-esptool runs with `PYTHONIOENCODING=utf-8`: on 2026-12-07, esptool 5.3.0 (as
-installed by a newer PlatformIO platform) crashed on its Unicode progress bar
-when its output was piped on Windows. It had already erased the region, so the
-board then boot-looped with `invalid header: 0xffffffff` until it was flashed
-again.
-`--dry-run` prints the command. With PlatformIO's bundled esptool:
-
-```powershell
-python tools/hil_flash.py --port COM5 --chip esp32s3 --after watchdog_reset --python $env:USERPROFILE\.platformio\penv\Scripts\python.exe --esptool $env:USERPROFILE\.platformio\packages\tool-esptoolpy\esptool.py .pio\build\esp32s3dev\firmware.factory.bin
-```
-
-The Arduino builds produce that single `firmware.factory.bin`. A native IDF
-build produces separate bootloader, partition-table and application images;
-write those with the esptool command that `idf.py build` prints. On such a
-board, replace its `--after hard_reset` with `--after watchdog_reset`, as on
-2026-12-05.
-
-The offline tests (`python -m unittest discover -s tools -p "test_*.py"`) cover
-argument checks, the programming guard and the parsers. With
-`EEPROM24CXX_CLI_HOST` set to the `eeprom24cxx_cli_host` of release 1.1.1, they
-also run each mode against that console and its modeled EEPROM. CTest skips
-these flows now, because this tree has no such program.
 
 ## Bus clock, timeout and board notes
 
@@ -436,13 +239,18 @@ mode. Normally that happens only when the host asserts DTR. On the bench board
 it happened on every USB reset, and the cause was not isolated: it may be the
 board's GPIO0 circuit or the host's control-line handling. Starting the
 firmware with `--after watchdog_reset` worked on both sessions. That option is
-listed from esptool 4.9.0; PlatformIO's bundled 4.8.9 already has it. Use
-`tools/hil_flash.py --after watchdog_reset` as shown under
-[bench tools](hardware-validation.md#bench-tools), or esptool directly:
+listed from esptool 4.9.0; PlatformIO's bundled 4.8.9 already has it. The Arduino
+builds produce a single image for it:
 
 ```powershell
 python -m esptool --chip esp32s3 --port COM5 --after watchdog_reset write_flash 0x0 .pio/build/esp32s3dev/firmware.factory.bin
 ```
+
+`idf.py build` prints the command for its three images, replace the
+`--after hard_reset` in it. Set `PYTHONIOENCODING=utf-8` if the output of esptool
+5 goes into a file on Windows: on 2026-12-07 it stopped at its progress bar after
+it had erased the region, and the board then started with
+`invalid header: 0xffffffff`.
 
 ## Bench coverage
 
@@ -489,8 +297,8 @@ python -m esptool --chip esp32s3 --port COM5 --after watchdog_reset write_flash 
     the post-STOP wait before subsequent I2C access on both frameworks.
 
 The table summarizes the December 4–5, 2026 serial sessions on the ESP32-S3
-bench board and the operator's December 8 identification notes. It has the words
-of the console of that time.
+bench board and the operator's December 8 identification notes. The runner and
+the bench tool of release 1.1.1 made these results, it has the words of that time.
 
 | Item | Covered | Still open |
 | --- | --- | --- |

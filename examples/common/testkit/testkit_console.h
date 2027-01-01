@@ -139,6 +139,8 @@ struct Row {
 
   constexpr Row(const char* name_, const char* args_, Class cls_, const char* group_, const char* text_, Function run_)
       : name(name_), args(args_), group(group_), text(text_), run(run_), cls(cls_) {}
+  /// A row needs a function. The table check cannot ask for it: with -fsanitize=undefined GCC compares no function with nullptr.
+  Row(const char*, const char*, Class, const char*, const char*, decltype(nullptr)) = delete;
   constexpr Row(Builtin builtin_, const char* name_, const char* args_, const char* text_, Function run_ = nullptr)
       : name(name_), args(args_), group("console"), text(text_), run(run_), cls(Class::Cached), builtin(builtin_) {}
 
@@ -276,7 +278,7 @@ constexpr bool fits(const Arg& arg, std::string_view text) {
     case Arg::Words: return place(arg.spec, '|', text) >= 0;
     case Arg::Hex: return static_cast<int64_t>(readHex(text, nullptr, static_cast<size_t>(arg.high))) >= arg.low;
     case Arg::Text: return !text.empty() && static_cast<int64_t>(text.size()) <= arg.high;
-    case Arg::Float: return readFloat(text, real);
+    case Arg::Float: return !text.empty() && text[0] <= '9' && readFloat(text, real);  // the table check asks only for plain words, readFloat() is not constexpr
     default: return false;
   }
 }
@@ -327,7 +329,6 @@ constexpr bool goodRow(const Row* rows, size_t count, const Row& row) {
   const std::string_view name = row.name, args = row.args, first = cut(second, ' '), group = row.group;
   if (!isLower(first) || !(second.empty() || isLower(second)) || name.size() > 32 || !isLower(group)) return false;
   if (row.builtin != Row::Builtin::Help && !goodArgs(args)) return false;
-  if (row.builtin == Row::Builtin::None && !row.run) return false;
   const size_t used = name.size() + (args.empty() ? 0 : 1) + args.size() + (needsConfirm(row.cls) ? 8 : 0);  // "  ", " - [" and "] " are 8 more
   if ((used < 32 ? 32 : used) + CLASS_NAMES[static_cast<size_t>(row.cls)].size() + std::string_view(row.text).size() + 8 > 120) return false;
   if ((needsConfirm(row.cls) && !row.effect[0]) || (row.isOff && row.cls != Class::Setting) || !goodExample(row)) return false;
@@ -346,7 +347,10 @@ constexpr bool goodRow(const Row* rows, size_t count, const Row& row) {
   }
   for (size_t i = 0; i < count; ++i) {
     if (group == rows[i].name || place(rows[i].aliases, ',', group) >= 0 || place(rows[i].aliases, ',', name) >= 0) return false;
-    if (&rows[i] != &row && name == rows[i].name && args == rows[i].args) return false;
+    if (&rows[i] == &row || name != rows[i].name) continue;
+    if (args == rows[i].args) return false;
+    // Fixed words that a stronger row takes too would never run (K01).
+    if (!row.isOff && rows[i].cls > row.cls && args.find('<') == std::string_view::npos && !firstWrong(rows[i], args)) return false;
   }
   return true;
 }
@@ -504,6 +508,7 @@ class Call : public Rows {
   void atEnd(const char* key, std::string_view text);
 
   // Jobs. After false put the changes back and return.
+  /// Before the first call that waits. In a job it does nothing, because a job has one "accepted" with one limit (K12).
   void startJob(uint32_t limitMs);
   /// A job that repeats: its end has ok and failed.
   void startSamples(uint32_t limitMs);
@@ -541,7 +546,7 @@ class Call : public Rows {
 class Console {
  public:
   template <size_t N>
-  Console(Port& port, const Identity& identity, const Row (&rows)[N]) : port_(port), id_(identity), table_(rows), rows_(N) {}
+  Console(Port& itsPort, const Identity& itsIdentity, const Row (&itsRows)[N]) : port_(itsPort), id_(itsIdentity), table_(itsRows), rows_(N) {}  // GCC 13 warns if a global of the example has the name of a parameter here
   Console(const Console&) = delete;
   Console& operator=(const Console&) = delete;
 
@@ -549,6 +554,10 @@ class Console {
   void start(Function chipStart);
   /// One turn of the loop. Sleeps when there is nothing to do.
   void poll();
+  /// For the wait function of a driver that waits inside its calls. All of ms pass, also after a stop. A command that
+  /// needs longer than 90 ms becomes a job with this limit, and then the console reads its input here. Only cached rows
+  /// run meanwhile. False after a stop: the driver may end its call, else the stop counts after it.
+  bool wait(uint32_t ms, uint32_t limitMs);
   /// For the bus adapter, after every transfer. None: nothing was changed, or the device did not answer to its address.
   void effect(Effect effect);
   /// What nobody asked for, like an interrupt: event("alert").value("pin", 4). Only from the task of the console.
@@ -639,7 +648,7 @@ class Console {
   Rows* rowOwner_ = nullptr;
   uint32_t boot_ = 0, last_ = 0, sleptAt_ = 0, lineAt_ = 0;
   Stop stop_ = Stop::None;
-  bool waiting_ = false, urgent_ = false, hurry_ = false, starting_ = false, stepped_ = false, tracked_ = false, color_ = true, program_ = false;
+  bool waiting_ = false, inDriver_ = false, urgent_ = false, hurry_ = false, starting_ = false, stepped_ = false, tracked_ = false, color_ = true, program_ = false;
 
   struct {
     std::string_view name;

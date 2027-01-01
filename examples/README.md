@@ -26,11 +26,15 @@ idf.py -C examples/esp_idf/basic set-target esp32s3 build
 idf.py -C examples/esp_idf/basic -p COM5 flash
 ```
 
-Arduino needs core 3.3.11 or newer. Pins and speed are build defines in
-[`common/BoardConfig.h`](common/BoardConfig.h):
+Arduino needs core 3.3.11 or newer. The memory, pins and speed are build defines
+in [`common/BoardConfig.h`](common/BoardConfig.h). With PlatformIO they stand in
+`build_flags`, for ESP-IDF in the environment variable `EXTRA_CPPFLAGS`, for
+example `-DEEPROM24CXX_MODEL=C256`:
 
 | Define | Default | Meaning |
 | --- | --- | --- |
+| `EEPROM24CXX_MODEL` | `ZETTA_ZD24C02B` | Memory that the start binds, a name of `DeviceVariant` |
+| `EEPROM24CXX_I2C_ADDRESS` | 0x50 | Its address at A2 to A0, bank bits 0 |
 | `EEPROM24CXX_I2C_SDA`, `EEPROM24CXX_I2C_SCL` | 8, 9 | GPIO of the bus |
 | `EEPROM24CXX_I2C_FREQUENCY_HZ` | 100000 | Clock that every device on the bus can take, Arduino at most 1 MHz |
 | `EEPROM24CXX_I2C_TIMEOUT_MS` | 50 | Limit of one transfer |
@@ -55,9 +59,9 @@ A build folder of an older version keeps its old `sdkconfig`, delete it once.
 
 ## First session
 
-The start frees the bus, then binds the settings for a Zetta ZD24C02B at 0x50 and
-looks for it. It writes nothing. A 24Cxx has no identity to read, so say which
-model is there:
+The start frees the bus, then binds the settings of the build, normally for a
+Zetta ZD24C02B at 0x50, and looks for it. It writes nothing. A 24Cxx has no
+identity to read, so say which model is there if it is another one:
 
 ```console
 scan

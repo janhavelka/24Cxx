@@ -24,7 +24,7 @@ REQUIRED = {
     "examples/common/MemoryBus.h", "examples/common/WriteProtect.h",
     "examples/common/testkit/testkit_console.h", "examples/common/testkit/testkit_console.cpp",
     "examples/common/testkit/testkit_port.h", "examples/common/testkit/testkit_i2c.h",
-    "examples/common/testkit/testkit_i2c_port.h",
+    "examples/common/testkit/testkit_i2c_port.h", "examples/common/testkit/testkit_git.cmake",
     "examples/esp_idf/basic/CMakeLists.txt", "examples/esp_idf/basic/main/CMakeLists.txt",
     "examples/esp_idf/basic/main/main.cpp", "examples/esp_idf/basic/sdkconfig.defaults",
     "examples/esp_idf/basic/sdkconfig.defaults.esp32s2", "examples/esp_idf/basic/sdkconfig.defaults.esp32s3",

@@ -28,6 +28,14 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 - `examples/common/testkit` holds the shared console and I2C bus of the THYMOS
   device libraries as a copy, `tools/testkit/check_copy.py` proves that nobody
   changed it here.
+- `tools/run_24cxx_hil.py` tests a memory on a board with the new console: every
+  command, each setting with two values, refusals, cancelled jobs, a bus reset
+  and soaks. It writes only to 64 bytes that the bench file names, puts them back
+  and gives a verdict. CI runs the same plan against the console with a model of
+  the memory, good and with more than 30 faults. See the
+  [hardware validation guide](docs/hardware-validation.md#hardware-test).
+- The examples take the memory for the start from the build defines
+  `EEPROM24CXX_MODEL` and `EEPROM24CXX_I2C_ADDRESS`.
 - The driver header lists all calls that write, with their effect, limits and
   wear, and names the longest time of the synchronous reads.
 
@@ -41,10 +49,6 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   Before, it said `clean`. The version script no longer takes the commit of
   another repository around an unpacked package. The ESP-IDF example built with
   `idf.py` now shows its commit.
-- The Python qualification runner now checks each `rw_suite` and `stress_mix`
-  update against its own transfer in the active command session. It rejects
-  out-of-order evidence and an `unchanged-update` PASS that reports any bytes
-  accepted for writing.
 - An accepted write no longer fails when an ACK-polling callback gets the busy
   answer within the write cycle but returns after it. The driver now decides by
   the time the probe started, and the next `poll()` probes again. Before, such a
@@ -122,8 +126,11 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
 - The ESP-IDF example on ESP32-S2 now uses the USB port of the chip. Before, it
   used UART0 at GPIO43 and GPIO44, and `EEPROM24CXX_SERIAL_TX` and `_RX` are
   gone. Delete an old `sdkconfig` once.
-- `tools/hil_runner.py` and `tools/hil_bench.py` still speak the console of 1.1.1
-  and do not work with the new one.
+- Where the build sets them, `GIT_COMMIT` and `VERSION_FULL` have all 40 digits
+  of the commit (were 7).
+- The new hardware test replaces `tools/hil_runner.py`, `tools/hil_bench.py` and
+  `tools/hil_flash.py`, which only knew the old console. The recorded results of
+  these tools stay. Host tests need Python 3.11 now.
 - The examples use the shared I2C bus for Arduino and ESP-IDF. It takes every
   address up to 0x7F, so the Identification Page at 0x58 to 0x5F works. The old
   adapters refused these addresses. Arduino now sends up to 130 bytes in one

@@ -90,7 +90,7 @@ namespace testkit {
 
 class BoardPort final : public Port {
  public:
-  /// Opens the port and switches the log lines of ESP-IDF off, because they would stand inside records.
+  /// Opens the port and switches the log lines of ESP-IDF and the Arduino core off, because they would stand inside records.
   void begin(uint32_t baud = 115200) {
     uint8_t mac[6] = {};
     esp_efuse_mac_get_default(mac);
@@ -105,6 +105,10 @@ class BoardPort final : public Port {
 #endif
     open(baud);
     esp_log_level_set("*", ESP_LOG_NONE);
+#if defined(ARDUINO)
+    // log_e() of the core prints past Serial, with ets_printf() straight into UART0 and USB Serial/JTAG. This closes both.
+    uartSetDebug(nullptr);
+#endif
   }
   uint32_t now() override { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
   void sleep() override { vTaskDelay(1); }

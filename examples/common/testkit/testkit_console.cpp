@@ -10,6 +10,7 @@ constexpr uint32_t UNFINISHED_MS = 30000;  // K02
 constexpr uint32_t STUCK_MS = 1000;        // K14
 constexpr uint32_t URGENT_MS = 100;        // longest wait of a line for room when "cancel" or "off" was typed
 constexpr uint32_t SLEEP_MS = 50;          // K12 wants one sleep in 100 ms
+constexpr uint32_t QUIET_MS = 90;          // K12 wants the input read in 100 ms, one tick can take 10
 constexpr size_t RECORD_START = 33;        // "@R1 boot=5c1f09ae seq=4294967295 "
 constexpr size_t RECORD_END = 12;          // " *54062396" CR LF
 constexpr size_t TEXT_BYTES = 1000;        // of one line for people
@@ -313,7 +314,7 @@ constexpr uint32_t limited(uint32_t ms) { return !ms ? 1 : ms > DAY_MS ? DAY_MS 
 
 void Call::startJob(uint32_t limitMs) {
   Console& c = *console_;
-  if (c.starting_ || c.active_ != this) return;
+  if (c.starting_ || c.active_ != this || job_) return;
   job_ = true;
   limit_ = limitMs = limited(limitMs);
   if (program_) {
@@ -440,6 +441,23 @@ bool Console::pause(Call& call, uint32_t ms) {
       return stop_ == Stop::None;
     }
     sleep();
+  }
+}
+
+bool Console::wait(uint32_t ms, uint32_t limitMs) {
+  // In the loop, at the start and in a command during a job only the time passes.
+  Call* const call = nested_ || starting_ ? nullptr : active_;
+  const uint32_t begin = port_.now();
+  for (uint32_t passed = 0;; passed = port_.now() - begin) {
+    if (call && (call->job_ || port_.now() - call->started_ >= QUIET_MS)) {
+      call->startJob(limitMs);
+      inDriver_ = true;
+      pause(*call, ms > passed ? ms - passed : 0);
+      inDriver_ = false;
+    } else if (passed < ms) {
+      sleep();
+    }
+    if (port_.now() - begin >= ms) return !call || stop_ == Stop::None;
   }
 }
 
@@ -584,7 +602,7 @@ bool Console::accept(Call& call, uint32_t req, std::string_view line) {
   const Row* const row = fit(*named, rest, call.args_, wrong);
   if (!row) return finish(call, word("BAD_ARGUMENT", wrong, "usage: "), Why::Usage), false;
   call.row_ = row;
-  const bool isStep = row->steps[0];
+  const bool isStep = row->steps[0] && !inDriver_;
   if (isStep && !active_) return finish(call, word("NO_JOB", 0, "no job waits for a step")), false;
   if (active_ && row->cls != Class::Cached && !row->isOff && !(isStep && place(row->steps, ',', active_->name_) >= 0)) {
     return finish(call, word("BUSY", 0, ""), Why::Running), false;
@@ -599,6 +617,7 @@ bool Console::accept(Call& call, uint32_t req, std::string_view line) {
 void Console::execute(Call& call) {
   const bool outer = !active_;
   if (outer) stop_ = Stop::None;
+  call.started_ = port_.now();
   (outer ? active_ : nested_) = &call;
   Result result = call.row_->builtin == Row::Builtin::None ? call.row_->run(call) : builtin(call);
   closeRow();

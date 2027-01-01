@@ -32,7 +32,7 @@
 #endif
 
 #ifndef EEPROM24CXX_GIT_COMMIT
-/// @brief Short Git commit injected by the PlatformIO build script, else "unknown".
+/// @brief Git commit (40 digits) injected by the PlatformIO build script, else "unknown".
 #define EEPROM24CXX_GIT_COMMIT "unknown"
 #endif
 

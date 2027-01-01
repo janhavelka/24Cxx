@@ -1,0 +1,14 @@
+{
+ "format": "hil-bench", "format_version": 1,
+ "board": "a1b2c3", "label": "s3-bench-02", "target": "esp32s3",
+ "baud": 115200, "dtr": false,
+ "part": "ZD24C02B in SOP-8, marking ZD24C02", "part_proof": "person",
+ "probe": {"addr": "0x50", "model": "Zetta ZD24C02B"},
+ "supply_mv": 3300, "wiring": "SDA 8, SCL 9, pull-ups 4k7, WP and A0 to A2 at GND",
+ "other_devices": [],
+ "allowed_classes": ["setting", "bus", "stored"],
+ "off": [],
+ "scratch": {"address": 192, "length": 64},
+ "ranges": {"max_read_ms": [1, 60]},
+ "operator": "initials"
+}

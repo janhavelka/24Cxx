@@ -1,7 +1,6 @@
 """The commit and state a build reports: only what Git really said."""
 import importlib.util
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,28 +22,19 @@ class BuildIdentityTests(unittest.TestCase):
 
         with mock.patch.object(script.subprocess, "run", run), mock.patch.object(Path, "exists", lambda _: has_git):
             values = dict(script._build_metadata_values("EEPROM24Cxx", ROOT))
-        return tuple(values.get("EEPROM24CXX_GIT_" + name) for name in ("COMMIT_FULL", "COMMIT", "STATUS"))
+        return values["EEPROM24CXX_GIT_COMMIT"], values["EEPROM24CXX_GIT_STATUS"]
 
     def test_what_git_says(self):
-        self.assertEqual(self.values(), (COMMIT, COMMIT[:7], "clean"))
-        self.assertEqual(self.values(status=(0, " M src/a.cpp\n")), (COMMIT, COMMIT[:7], "dirty"))
+        self.assertEqual(self.values(), (COMMIT, "clean"))
+        self.assertEqual(self.values(status=(0, " M src/a.cpp\n")), (COMMIT, "dirty"))
 
     def test_no_answer_is_not_a_clean_tree(self):
         for failed in ((128, ""), (None, "")):
-            self.assertEqual(self.values(status=failed), (COMMIT, COMMIT[:7], "unknown"))
-            self.assertEqual(self.values(commit=failed), ("unknown", "unknown", "clean"))
+            self.assertEqual(self.values(status=failed), (COMMIT, "unknown"))
+            self.assertEqual(self.values(commit=failed), ("unknown", "clean"))
 
     def test_a_package_in_another_repository_has_no_commit(self):
-        self.assertEqual(self.values(has_git=False), ("unknown", "unknown", "unknown"))
-
-    def test_header_for_esp_idf_is_written_only_when_it_changes(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(script, "_get_git_info", return_value=(COMMIT, "clean")):
-            path = Path(folder) / "git_info.h"
-            script._write_git_header(path, "EEPROM24Cxx", ROOT)
-            self.assertIn(f'#define EEPROM24CXX_GIT_COMMIT_FULL "{COMMIT}"\n', path.read_text(encoding="utf-8"))
-            with mock.patch.object(script, "_write_text") as write:
-                script._write_git_header(path, "EEPROM24Cxx", ROOT)
-            write.assert_not_called()
+        self.assertEqual(self.values(has_git=False), ("unknown", "unknown"))
 
 
 if __name__ == "__main__":

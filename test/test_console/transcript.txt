@@ -68,7 +68,7 @@
   failed_in_row: 0
   busy_polls: 0
   last_error: OK
-  last_ok_ms: 1306
+  last_ok_ms: 1305
   last_error_ms: 0
   pointer: unknown
   writing: no
@@ -76,7 +76,7 @@
   to_restore: 0
   job: none
 [I] status: OK (0), detail=0, effect=none
-  type=row cmd=status index=0 state=READY model=ST%20M24M01-D ok=1 failed=0 failed_in_row=0 busy_polls=0 last_error=OK last_ok_ms=1306 last_error_ms=0 pointer=unknown writing=no transfer=IDLE to_restore=0 job=none
+  type=row cmd=status index=0 state=READY model=ST%20M24M01-D ok=1 failed=0 failed_in_row=0 busy_polls=0 last_error=OK last_ok_ms=1305 last_error_ms=0 pointer=unknown writing=no transfer=IDLE to_restore=0 job=none
   type=done cmd=status code=OK detail=0 effect=none rows=1
 > result
   for: 0
@@ -105,9 +105,10 @@
   type=done cmd=end code=OK detail=0 effect=none rows=0
 > probe
   addr: 0x50
+  model: ST M24M01-D
   identity: none
 [I] probe: OK (0), detail=0, effect=none
-  type=row cmd=probe index=0 addr=0x50 identity=none
+  type=row cmd=probe index=0 addr=0x50 model=ST%20M24M01-D identity=none
   type=done cmd=probe code=OK detail=0 effect=none rows=1
 > recover
 [I] recover: OK (0), detail=0, effect=none
@@ -162,10 +163,11 @@
   scl: 9
   clock_hz: 100000
   wp_pin: -1
+  job_limit_ms: 0
 [I] settings: OK (0), detail=0, effect=none
   type=row cmd=settings index=0 set=next model=ST%20M24M01-D size=131072 page=256 ptr=2 bits=1 shift=0 cycle_ms=5 addr=0x50 timeout_ms=50 tx=130 rx=128 writecycle_ms=0 offline=0 ackpoll=on clockstep_ms=1 pointer=on
   type=row cmd=settings index=1 set=used model=ST%20M24M01-D size=131072 page=256 ptr=2 bits=1 shift=0 cycle_ms=5 addr=0x50 timeout_ms=50 tx=130 rx=128 writecycle_ms=0 offline=0 ackpoll=on clockstep_ms=1 pointer=on write_bytes=128 read_bytes=128 id_page=256 uid=0 lock_state=yes
-  type=row cmd=settings index=2 sda=8 scl=9 clock_hz=100000 wp_pin=-1
+  type=row cmd=settings index=2 sda=8 scl=9 clock_hz=100000 wp_pin=-1 job_limit_ms=0
   type=done cmd=settings code=OK detail=0 effect=none rows=3
 > model 24c256
   Takes effect with init.
@@ -397,16 +399,16 @@ job go
 
   kind: READ
   state: SUCCEEDED
-  done: 16
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 16
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   0x00000: 0102030405060708090a0b0c0d0e0f10
 [I] job read: OK (0), detail=0, effect=none
   type=accepted cmd=job%20read limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED bytes_done=16 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=row cmd=job%20read index=1 data=0102030405060708090a0b0c0d0e0f10
   type=done cmd=job%20read code=OK detail=0 effect=none rows=2
 > job current 1
@@ -416,16 +418,16 @@ job go
 
   kind: CURRENT_READ
   state: SUCCEEDED
-  done: 1
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 1
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   0x00010: 11
 [I] job current: OK (0), detail=0, effect=none
   type=accepted cmd=job%20current limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20current index=0 kind=CURRENT_READ state=SUCCEEDED done=1 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20current index=0 kind=CURRENT_READ state=SUCCEEDED bytes_done=1 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=row cmd=job%20current index=1 data=11
   type=done cmd=job%20current code=OK detail=0 effect=none rows=2
 > job verify 0 0102
@@ -435,15 +437,15 @@ job go
 
   kind: VERIFY
   state: SUCCEEDED
-  done: 2
-  accepted: 0
-  skipped: 0
-  verified: 2
+  bytes_done: 2
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 2
   commit: NOT_APPLICABLE
 [I] job verify: OK (0), detail=0, effect=none
   type=accepted cmd=job%20verify limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20verify index=0 kind=VERIFY state=SUCCEEDED done=2 accepted=0 skipped=0 verified=2 commit=NOT_APPLICABLE
+  type=row cmd=job%20verify index=0 kind=VERIFY state=SUCCEEDED bytes_done=2 bytes_accepted=0 bytes_skipped=0 bytes_verified=2 commit=NOT_APPLICABLE
   type=done cmd=job%20verify code=OK detail=0 effect=none rows=1
 > job write verify 0 0102 confirm
 job go
@@ -452,15 +454,15 @@ job go
 
   kind: VERIFIED_WRITE
   state: SUCCEEDED
-  done: 2
-  accepted: 2
-  skipped: 0
-  verified: 2
+  bytes_done: 2
+  bytes_accepted: 2
+  bytes_skipped: 0
+  bytes_verified: 2
   commit: VERIFIED
 [I] job write: OK (0), detail=0, effect=changed, verified=yes
   type=accepted cmd=job%20write limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20write index=0 kind=VERIFIED_WRITE state=SUCCEEDED done=2 accepted=2 skipped=0 verified=2 commit=VERIFIED
+  type=row cmd=job%20write index=0 kind=VERIFIED_WRITE state=SUCCEEDED bytes_done=2 bytes_accepted=2 bytes_skipped=0 bytes_verified=2 commit=VERIFIED
   type=done cmd=job%20write code=OK detail=0 effect=changed rows=1 verified=yes
 > job fill plain 0 0xff 16 confirm
 job go
@@ -469,15 +471,15 @@ job go
 
   kind: FILL
   state: SUCCEEDED
-  done: 16
-  accepted: 16
-  skipped: 0
-  verified: 0
+  bytes_done: 16
+  bytes_accepted: 16
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: ACCEPTED
 [I] job fill: OK (0), detail=0, effect=changed, verified=no
   type=accepted cmd=job%20fill limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20fill index=0 kind=FILL state=SUCCEEDED done=16 accepted=16 skipped=0 verified=0 commit=ACCEPTED
+  type=row cmd=job%20fill index=0 kind=FILL state=SUCCEEDED bytes_done=16 bytes_accepted=16 bytes_skipped=0 bytes_verified=0 commit=ACCEPTED
   type=done cmd=job%20fill code=OK detail=0 effect=changed rows=1 verified=no
 > job update verify 0 0304 confirm
 job go
@@ -486,15 +488,15 @@ job go
 
   kind: VERIFIED_UPDATE
   state: SUCCEEDED
-  done: 2
-  accepted: 2
-  skipped: 0
-  verified: 2
+  bytes_done: 2
+  bytes_accepted: 2
+  bytes_skipped: 0
+  bytes_verified: 2
   commit: VERIFIED
 [I] job update: OK (0), detail=0, effect=changed, verified=yes
   type=accepted cmd=job%20update limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20update index=0 kind=VERIFIED_UPDATE state=SUCCEEDED done=2 accepted=2 skipped=0 verified=2 commit=VERIFIED
+  type=row cmd=job%20update index=0 kind=VERIFIED_UPDATE state=SUCCEEDED bytes_done=2 bytes_accepted=2 bytes_skipped=0 bytes_verified=2 commit=VERIFIED
   type=done cmd=job%20update code=OK detail=0 effect=changed rows=1 verified=yes
 > job pageread 0 16
 job go
@@ -503,16 +505,16 @@ job go
 
   kind: IDENTIFICATION_READ
   state: SUCCEEDED
-  done: 16
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 16
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   0x00000: ffffffffffffffffffffffffffffffff
 [I] job pageread: OK (0), detail=0, effect=none
   type=accepted cmd=job%20pageread limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20pageread index=0 kind=IDENTIFICATION_READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20pageread index=0 kind=IDENTIFICATION_READ state=SUCCEEDED bytes_done=16 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=row cmd=job%20pageread index=1 data=ffffffffffffffffffffffffffffffff
   type=done cmd=job%20pageread code=OK detail=0 effect=none rows=2
 > job pagewrite verify 0 0102 confirm
@@ -522,15 +524,15 @@ job go
 
   kind: VERIFIED_IDENTIFICATION_WRITE
   state: SUCCEEDED
-  done: 2
-  accepted: 2
-  skipped: 0
-  verified: 2
+  bytes_done: 2
+  bytes_accepted: 2
+  bytes_skipped: 0
+  bytes_verified: 2
   commit: VERIFIED
 [I] job pagewrite: OK (0), detail=0, effect=changed, verified=yes
   type=accepted cmd=job%20pagewrite limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20pagewrite index=0 kind=VERIFIED_IDENTIFICATION_WRITE state=SUCCEEDED done=2 accepted=2 skipped=0 verified=2 commit=VERIFIED
+  type=row cmd=job%20pagewrite index=0 kind=VERIFIED_IDENTIFICATION_WRITE state=SUCCEEDED bytes_done=2 bytes_accepted=2 bytes_skipped=0 bytes_verified=2 commit=VERIFIED
   type=done cmd=job%20pagewrite code=OK detail=0 effect=changed rows=1 verified=yes
 > job uid
 job go
@@ -539,16 +541,16 @@ job go
 
   kind: UNIQUE_ID_READ
   state: SUCCEEDED
-  done: 8
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 8
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   0x00000: c0c1c2c3c4c5c6c7
 [I] job uid: OK (0), detail=0, effect=none
   type=accepted cmd=job%20uid limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20uid index=0 kind=UNIQUE_ID_READ state=SUCCEEDED done=8 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20uid index=0 kind=UNIQUE_ID_READ state=SUCCEEDED bytes_done=8 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=row cmd=job%20uid index=1 data=c0c1c2c3c4c5c6c7
   type=done cmd=job%20uid code=OK detail=0 effect=none rows=2
 > job state
@@ -558,16 +560,16 @@ job go
 
   kind: IDENTIFICATION_LOCK_READ
   state: SUCCEEDED
-  done: 1
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 1
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   lock: UNLOCKED
 [I] job state: OK (0), detail=0, effect=none
   type=accepted cmd=job%20state limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20state index=0 kind=IDENTIFICATION_LOCK_READ state=SUCCEEDED done=1 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE lock=UNLOCKED
+  type=row cmd=job%20state index=0 kind=IDENTIFICATION_LOCK_READ state=SUCCEEDED bytes_done=1 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE lock=UNLOCKED
   type=done cmd=job%20state code=OK detail=0 effect=none rows=1
 > job read 0 16
 job step 1
@@ -575,27 +577,27 @@ job go
 [I] job read: accepted, limit_ms=86400000, cancel stops it
   kind: READ
   state: SUCCEEDED
-  done: 16
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 16
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
 [I] job step: OK (0), detail=0, effect=none
 
   kind: READ
   state: SUCCEEDED
-  done: 16
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 16
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   0x00000: 0102030405060708090a0b0c0d0e0f10
 [I] job read: OK (0), detail=0, effect=none
 [E] job go: NO_JOB (-), detail=0, effect=none, no job waits for a step
   type=accepted cmd=job%20read limit_ms=86400000
-  type=row cmd=job%20step index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20step index=0 kind=READ state=SUCCEEDED bytes_done=16 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=done cmd=job%20step code=OK detail=0 effect=none rows=1
-  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED bytes_done=16 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=row cmd=job%20read index=1 data=0102030405060708090a0b0c0d0e0f10
   type=done cmd=job%20read code=OK detail=0 effect=none rows=2
   type=done cmd=job%20go code=NO_JOB detail=0 effect=none rows=0
@@ -606,16 +608,16 @@ job go
 
   kind: READ
   state: SUCCEEDED
-  done: 16
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 16
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
   0x00000: 0102030405060708090a0b0c0d0e0f10
 [I] job read: OK (0), detail=0, effect=none
   type=accepted cmd=job%20read limit_ms=86400000
   type=done cmd=job%20go code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED done=16 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=0 kind=READ state=SUCCEEDED bytes_done=16 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=row cmd=job%20read index=1 data=0102030405060708090a0b0c0d0e0f10
   type=done cmd=job%20read code=OK detail=0 effect=none rows=2
 > job read 0 16
@@ -625,15 +627,15 @@ job end cancel
 
   kind: READ
   state: CANCELLED
-  done: 0
-  accepted: 0
-  skipped: 0
-  verified: 0
+  bytes_done: 0
+  bytes_accepted: 0
+  bytes_skipped: 0
+  bytes_verified: 0
   commit: NOT_APPLICABLE
 [E] job read: DRIVER_CANCELLED (19), detail=0, effect=none, Cancelled by owner
   type=accepted cmd=job%20read limit_ms=86400000
   type=done cmd=job%20end code=OK detail=0 effect=none rows=0
-  type=row cmd=job%20read index=0 kind=READ state=CANCELLED done=0 accepted=0 skipped=0 verified=0 commit=NOT_APPLICABLE
+  type=row cmd=job%20read index=0 kind=READ state=CANCELLED bytes_done=0 bytes_accepted=0 bytes_skipped=0 bytes_verified=0 commit=NOT_APPLICABLE
   type=done cmd=job%20read code=DRIVER_CANCELLED detail=0 effect=none rows=1
 > job limit 1000
 [I] job limit: OK (0), detail=0, effect=none

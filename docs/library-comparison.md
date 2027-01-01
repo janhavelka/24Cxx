@@ -53,10 +53,11 @@ The qualification runner requires an explicit scratch window, a durable
 backup and readback restoration for programming. Its timed soak is read-only.
 The separate `hil_bench.py soak` command mixes reads and writes and requires
 programming opt-in. Neither tool automatically reconnects or replays writes.
+(Release 1.1.1 was the last one with these tools.)
 AT21CS11 `cfc0eaa` supplied additional EEPROM mutation semantics but has no Python
 HIL runner and uses single-wire signaling. Offline validation here uses actual
 modeled C++ CLI transcripts and injected failures; it is not a sibling replay
-feature or evidence from physical hardware. See the [runner guide](hardware-validation.md)
+feature or evidence from physical hardware. See the [hardware test](hardware-validation.md)
 and [recorded checks](validation.md) for usage and actual validation results.
 
 ## CLI and procedure audit, 2026-10-11

@@ -1,16 +1,31 @@
 {
  "version": "0.1.0",
- "commit": "unknown",
+ "commit": "ed3d75ba4bca83b5aaec15dc91cdf8fa315e119c",
  "parts": [
   "console",
-  "i2c"
+  "i2c",
+  "runner"
  ],
  "files": {
-  "examples/common/testkit/testkit_console.cpp": "c9b201eccbcac0fd9bb8bb66adf017e7c07ad4cf3cb7459a042dd83d2c99096b",
-  "examples/common/testkit/testkit_console.h": "1cca22aa395d4697a154b4545ec76ef55ff96c5858df5f9f69fd3a454a3d7afc",
+  "examples/common/testkit/testkit_console.cpp": "c988291c5173d1114629a632e7038f876c60e51c1bcbacebfc7f2fa74816af2f",
+  "examples/common/testkit/testkit_console.h": "891dfb32a666524241dc14659b705ce251c8f499578fd4e16efd58722a7842bb",
+  "examples/common/testkit/testkit_git.cmake": "cd1e4adb657d19055546823065e69cd114a656d5b24d3ca16a23968b3c75e86e",
   "examples/common/testkit/testkit_i2c.h": "a2ec0c3b0bc1864b9e6e5329ab1038193f3030ceb80aa8851b4ac01c00aac3f3",
   "examples/common/testkit/testkit_i2c_port.h": "acaa2bdb17bae2f9650ba3d7a858244288c235f92f18e8de7a44530aa5ef949c",
-  "examples/common/testkit/testkit_port.h": "411f284793b2ca7097678827509d73c088a77f78ddb9207a4b58543bc0c7d36c",
-  "tools/testkit/check_copy.py": "6a044027a8207f94516f91838d1815e6f37eb9b337244c6866607fbdd9e5cf79"
+  "examples/common/testkit/testkit_port.h": "c2783eb5f542d57ab0494e6ed90461be6f39626515cc98224fac6133f0365ff9",
+  "examples/common/testkit/testkit_program.h": "c4a738495dac99b408e440e6761bb5f4b14c74f977f76af0abe7fae8246911e8",
+  "tools/testkit/__init__.py": "2288e3d3aa7a7b31cfa884a0037a0f042e7b9c63676c734683bbf4aed387fe89",
+  "tools/testkit/bench.py": "860ef4b492489db08ffc3d999b40374c08f1f7ade02991f666f1252530df44d8",
+  "tools/testkit/check_copy.py": "6a044027a8207f94516f91838d1815e6f37eb9b337244c6866607fbdd9e5cf79",
+  "tools/testkit/check_results.py": "80226f463d6b8ae6463c230aa2ec22dc2ca27557b8bcbe73344eeab661435d6c",
+  "tools/testkit/cli.py": "eb034b4a06fe330acb92f6569526b9a9587e2841d3f1e34d6620447b0b296cc8",
+  "tools/testkit/files.py": "d19af99431bc4f82cd0c5351bfee69a06021b43ac9e807bf5f3163fa6b6e98e4",
+  "tools/testkit/permanent.py": "d2f8e9b3e950dabebca721a35e7f6d75bf44b1e1c105f6b533fd38f0b94e3d74",
+  "tools/testkit/plan.py": "182d0ae776fcdfaee9306dbefe1bbf9a3037a59ee73242e88d1a0f16d7c0a6b9",
+  "tools/testkit/ports.py": "b13171889f9898d4749847dec4577edfd4d8d860267678d740d55c12b9b6f785",
+  "tools/testkit/records.py": "9b510814b519d8ebaed9335c490265a91eaa78fd481c7093eef33d18814b24d7",
+  "tools/testkit/runner.py": "4b4da92a97cc417d8b9f2a8aaa34fc8f4c35791004d6b1d99dc91898ca43f18d",
+  "tools/testkit/session.py": "98be1c39c1e676a23720e299751634269aed6d95258dbfa7dd7055b476a16e8e",
+  "tools/testkit/verdict.py": "313660d5610245198a0c31ca5e824f2137bab1d036a60ea8befd850d361f8e2f"
  }
 }

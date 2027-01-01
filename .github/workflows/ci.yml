@@ -13,6 +13,8 @@ jobs:
       - run: python3 tools/check_contracts.py
       - run: python3 tools/check_reference_archive.py
       - run: python3 tools/testkit/check_copy.py
+      - run: python3 tools/testkit/check_results.py
+      - run: python3 tools/run_24cxx_hil.py --bench docs/hil/bench.example.json --dry-run --full
   docs:
     runs-on: ubuntu-24.04
     steps:

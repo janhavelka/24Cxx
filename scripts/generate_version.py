@@ -28,8 +28,6 @@ Standalone commands:
       Update library.json, then sync release metadata.
   set X.Y.Z
       Set an explicit semantic version, then sync release metadata.
-  header FILE
-      Write the build metadata as macros, for a build without PlatformIO.
 """
 
 from __future__ import annotations
@@ -180,8 +178,7 @@ def _build_metadata_values(namespace: str, project_root: Path) -> List[Tuple[str
         (f"{prefix}_BUILD_DATE", build_date),
         (f"{prefix}_BUILD_TIME", build_time),
         (f"{prefix}_BUILD_TIMESTAMP", f"{build_date} {build_time}"),
-        (f"{prefix}_GIT_COMMIT", git_commit if git_commit == "unknown" else git_commit[:7]),
-        (f"{prefix}_GIT_COMMIT_FULL", git_commit),
+        (f"{prefix}_GIT_COMMIT", git_commit),
         (f"{prefix}_GIT_STATUS", git_status),
     ]
 
@@ -200,15 +197,6 @@ def _append_build_metadata_src_flags(target_env, namespace: str, project_root: P
         shlex.quote(f'-D{name}="{value}"')
         for name, value in _build_metadata_values(namespace, project_root)
     ])
-
-
-def _write_git_header(path: Path, namespace: str, project_root: Path) -> None:
-    content = "".join(
-        f'#define {name} "{value}"\n' for name, value in _build_metadata_values(namespace, project_root) if "_GIT_" in name
-    )
-    # The same text must not compile anything again.
-    if not path.exists() or _read_text(path) != content:
-        _write_text(path, content)
 
 
 def _is_espidf_project() -> bool:
@@ -260,7 +248,7 @@ def _render_version_header(namespace: str, version: str) -> str:
 #endif
 
 #ifndef {prefix}_GIT_COMMIT
-/// @brief Short Git commit injected by the PlatformIO build script, else "unknown".
+/// @brief Git commit (40 digits) injected by the PlatformIO build script, else "unknown".
 #define {prefix}_GIT_COMMIT "unknown"
 #endif
 
@@ -395,8 +383,7 @@ def _usage() -> str:
         "  scripts/generate_version.py sync\n"
         "  scripts/generate_version.py check\n"
         "  scripts/generate_version.py bump patch|minor|major\n"
-        "  scripts/generate_version.py set X.Y.Z\n"
-        "  scripts/generate_version.py header FILE"
+        "  scripts/generate_version.py set X.Y.Z"
     )
 
 
@@ -432,9 +419,6 @@ def main(args: List[str]) -> int:
         new_version = _set_version(project_root, args[1])
         _sync_outputs(project_root, check_only=False, quiet=False)
         print(f"Version set: {new_version}")
-        return 0
-    if command == "header" and len(args) == 2:
-        _write_git_header(Path(args[1]), _resolve_namespace_dir(project_root).name, project_root)
         return 0
 
     print(_usage(), file=sys.stderr)

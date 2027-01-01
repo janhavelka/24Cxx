@@ -327,14 +327,14 @@ void byHand() {
   };
   CHECK(rig.ask("job step 1").is("NO_JOB") && rig.ask("job go").is("NO_JOB") && rig.ask("job end cancel").is("NO_JOB"));
   const Answer read = run({"job read 0 256", "job step 1", "read 0 1", "job step 5"});
-  CHECK(read.is("OK") && read.rows.at(0, "done") == "256" && read.rows.size() == 9 && rig.chip.transfers == 2);
+  CHECK(read.is("OK") && read.rows.at(0, "bytes_done") == "256" && read.rows.size() == 9 && rig.chip.transfers == 2);
   const Keys step = rig.records(0).at(4);
-  CHECK(step.at("cmd") == "job%20step" && step.at("done") == "128" && step.at("state") == "ACTIVE" && rig.records(0).at(3).at("limit_ms") == "86400000");
+  CHECK(step.at("cmd") == "job%20step" && step.at("bytes_done") == "128" && step.at("state") == "ACTIVE" && rig.records(0).at(3).at("limit_ms") == "86400000");
   CHECK(run({"job write plain 6 a1a2a3a4 confirm", "job step 1", "job end cancel"}).is("DRIVER_CANCELLED", "changed") && rig.chip.memory[7] == 0xA2 && rig.chip.memory[8] != 0xA3);
   CHECK(run({"job write plain 6 b1b2b3b4 confirm", "job step 1", "job end timeout"}).is("TIMEOUT", "changed"));
   const Answer verified = run({"job write verify 6 c1c2c3c4 confirm", "job go"});
   CHECK(verified.is("OK", "changed") && verified.at("verified") == "yes" && verified.rows.at(0, "commit") == "VERIFIED");
-  CHECK(run({"job fill verify 0 0x11 32 confirm", "job go"}).at("verified") == "yes" && run({"job update plain 0 1111 confirm", "job go"}).rows.at(0, "skipped") == "2");
+  CHECK(run({"job fill verify 0 0x11 32 confirm", "job go"}).at("verified") == "yes" && run({"job update plain 0 1111 confirm", "job go"}).rows.at(0, "bytes_skipped") == "2");
   CHECK(run({"job verify 0 1112", "job go"}).at("at") == "1" && run({"job read 0 256", "job go"}).is("OK") && run({"job read 1 256"}).is("ADDRESS_OUT_OF_RANGE"));
   rig.chip.fault = Fault::After;
   rig.chip.faultAt = rig.chip.transfers + 1;

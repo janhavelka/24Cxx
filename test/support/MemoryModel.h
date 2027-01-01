@@ -28,6 +28,8 @@ class MemoryModel final : public testkit::I2cBus {
   unsigned faults = 1;                  // how many one after the other
   int forgets = -1;                     // address whose byte never changes
   std::function<void(unsigned)> onTransfer;  // before each one, with its number
+  std::function<void(bool, uint32_t)> onWrite;     // for each byte, true: of the Identification Page
+  std::function<void(uint8_t*, size_t)> onRead;    // the bytes before the console gets them
 
   explicit MemoryModel(EEPROM24Cxx::DeviceVariant variant) { setPart(variant); }
   void setPart(EEPROM24Cxx::DeviceVariant variant) {
@@ -62,6 +64,7 @@ class MemoryModel final : public testkit::I2cBus {
     if (from.empty()) return failed;
     for (size_t i = 0; i < rxSize; ++i) rx[i] = from[(pointer + i) % from.size()];
     pointer = static_cast<uint32_t>((pointer + rxSize) % from.size());
+    if (rxSize && onRead) onRead(rx, rxSize);
     testkit::I2cResult good;
     good.cause = I2cCause::Ok;
     good.sent = true;
@@ -115,6 +118,7 @@ class MemoryModel final : public testkit::I2cBus {
       const uint32_t at = first + (pointer - first + static_cast<uint32_t>(i) - g.wordAddressBytes) % g.pageSizeBytes;
       if (isProtected || (!isPage && static_cast<int>(at) == forgets)) continue;
       target[at] = tx[i];
+      if (onWrite) onWrite(isPage, at);
       written_.push_back(&target[at]);
     }
     pointer = first + (pointer - first + static_cast<uint32_t>(size) - g.wordAddressBytes) % g.pageSizeBytes;

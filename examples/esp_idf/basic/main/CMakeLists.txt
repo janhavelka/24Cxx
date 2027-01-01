@@ -10,12 +10,8 @@ idf_component_register(
 )
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
 
-# The console tells the commit. Asked in every build, because a commit changes no source file. A package has no script.
-set(VERSION_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/../../../../scripts/generate_version.py")
-if(EXISTS "${VERSION_SCRIPT}")
-  idf_build_get_property(python PYTHON)
-  add_custom_target(git_info COMMAND ${python} "${VERSION_SCRIPT}" header "${CMAKE_CURRENT_BINARY_DIR}/git_info.h"
-    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/git_info.h")
-  add_dependencies(${COMPONENT_LIB} git_info)
-  target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+# The console tells the commit. PlatformIO runs no CMake targets, there version_metadata.py does it.
+if(NOT EEPROM24CXX_PLATFORMIO)
+  include(${COMMON}/testkit/testkit_git.cmake)
+  testkit_git(${COMPONENT_LIB} EEPROM24CXX)
 endif()

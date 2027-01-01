@@ -7,7 +7,7 @@
 - [Chip coverage and field helpers](field-helpers.md): Zetta functions, blocking
   facade, typed storage, updates and current-address reads
 - [Diagnostic console](../examples/README.md): build, flash, commands and answers
-- [Hardware validation](hardware-validation.md): serial runner, bench tools,
+- [Hardware validation](hardware-validation.md): test of a board, bench file,
   USB settings, board notes and remaining bench work
 - [Bench results](validation.md#summary) and [software verification](validation.md#software-verification)
 - [EEPROM datasheets, protocol and source inventory](reference/README.md)
