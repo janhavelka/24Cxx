@@ -1,4 +1,4 @@
-// The console that the boards get, with a memory model and a serial port on the PC.
+// A console that the boards get, with a memory model and a serial port on the PC.
 #pragma once
 
 #include <algorithm>
@@ -8,7 +8,6 @@
 #include <string>
 #include <vector>
 
-#include "Eeprom24CxxConsole.h"
 #include "MemoryModel.h"
 
 struct HostPort final : testkit::Port {
@@ -33,17 +32,6 @@ struct HostPort final : testkit::Port {
   size_t at = 0;
   bool isClosed = false;
 };
-struct HostPin final : example::ProtectPin {
-  explicit HostPin(MemoryModel& given) : chip(given) {}
-  bool set(bool isProtected) override {
-    if (!isStuck) chip.isProtected = isProtected;
-    return chip.isProtected == isProtected;
-  }
-  bool isProtected() override { return chip.isProtected; }
-  MemoryModel& chip;
-  bool isStuck = false;
-};
-
 using Keys = std::map<std::string, std::string>;
 /// The records of one request.
 struct Answer {
@@ -57,41 +45,18 @@ struct Answer {
   bool is(const char* code, const char* effect = "none") const { return at("code") == code && at("effect") == effect; }
 };
 
-struct Rig {
+struct ConsoleRig {
   MemoryModel chip;
   HostPort port{chip};
-  HostPin pin{chip};
+  void (*const poll)();
   unsigned number = 0;
 
-  explicit Rig(const char* model = "zetta", int32_t busError = 0, bool hasPin = true) : chip(EEPROM24Cxx::DeviceVariant::ZETTA_ZD24C02B) {
-    chip.us = 1000000;
-    start(busError, hasPin);
-    if (std::string(model) != "zetta") use(model);
-    chip.transfers = chip.writes = 0;
-  }
-  /// Also after a restart of the ESP32.
-  void start(int32_t busError = 0, bool hasPin = true) {
-    port.at = port.in.size();
-    pin.set(true);  // as BoardProtectPin::begin()
-    example::startConsole({port, chip, busError, hasPin ? &pin : nullptr});
-    rest();
-    pin.set(false);
-  }
-  void use(const std::string& model) {
-    using V = EEPROM24Cxx::DeviceVariant;
-    static const std::map<std::string, V> PARTS = {
-        {"zetta", V::ZETTA_ZD24C02B}, {"24c01", V::C01}, {"24c02", V::C02}, {"24c04", V::C04}, {"24c08", V::C08}, {"24c16", V::C16}, {"24c32", V::C32},
-        {"24c64", V::C64}, {"24c128", V::C128}, {"24c256", V::C256}, {"24c512", V::C512}, {"24lc1025", V::MICROCHIP_24LC1025}, {"m24m01", V::ST_M24M01},
-        {"zd24c32a", V::ZETTA_ZD24C32A}, {"zd24c128a", V::ZETTA_ZD24C128A}, {"zd24c256a", V::ZETTA_ZD24C256A}, {"zd24c512a", V::ZETTA_ZD24C512A},
-        {"zd24c1ma", V::ZETTA_ZD24C1MA}, {"m24m01d", V::ST_M24M01_D}};
-    chip.setPart(PARTS.at(model));
-    type("model " + model + "\ninit\n");
-  }
+  ConsoleRig(EEPROM24Cxx::DeviceVariant part, void (*turn)()) : chip(part), poll(turn) { chip.us = 1000000; }
   /// Turns until nothing comes any more.
   void rest() {
     for (int quiet = 0; quiet < 300; ++quiet) {
       const size_t before = port.out.size() + port.at;
-      example::pollConsole();
+      poll();
       if (port.out.size() + port.at != before) quiet = 0;
     }
   }

@@ -2,11 +2,20 @@
 #pragma once
 
 #include <EEPROM24Cxx/Config.h>
+#include <EEPROM24Cxx/Status.h>
 
 #include "testkit/testkit_console.h"
 #include "testkit/testkit_i2c.h"
 
 namespace example {
+
+/// What the driver says, as answer of a row. BUSY and CANCELLED without DRIVER_ are words of the console and mean its job.
+inline testkit::Result answer(const EEPROM24Cxx::Status& s) {
+  using EEPROM24Cxx::Err;
+  if (s.ok() || s.inProgress()) return {};
+  const char* const name = s.is(Err::BUSY) ? "DRIVER_BUSY" : s.is(Err::CANCELLED) ? "DRIVER_CANCELLED" : EEPROM24Cxx::errorName(s.code);
+  return {name, static_cast<int32_t>(s.code), s.detail, s.msg};
+}
 
 class MemoryBus {
  public:

@@ -64,12 +64,7 @@ const char* yesNo(bool yes) { return yes ? "yes" : "no"; }
 void atEnd(Call& c, const char* key, size_t value) { c.atEnd(key, static_cast<int64_t>(value)); }
 
 // ---------------------------------------------------------------- answers
-/// BUSY and CANCELLED without DRIVER_ are words of the console and mean its job.
-Result answer(const Status& s) {
-  if (s.ok() || s.inProgress()) return {};
-  const char* const name = s.is(Err::BUSY) ? "DRIVER_BUSY" : s.is(Err::CANCELLED) ? "DRIVER_CANCELLED" : ee::errorName(s.code);
-  return {name, static_cast<int32_t>(s.code), s.detail, s.msg};
-}
+using example::answer;  // the overload in MemoryBus.h
 Result answer(const I2cResult& r) {
   if (r.ok()) return {};
   if (r.cause == I2cCause::Nack) return answer(Status::Error(Err::I2C_NACK_ADDR, "Nobody acknowledged the address", r.raw));

@@ -19,6 +19,9 @@ class MemoryModel final : public testkit::I2cBus {
   std::vector<uint8_t> memory, page, uid;
   uint8_t device = 0x50;
   bool isGone = false, isProtected = false, isLocked = false, isStuck = false;
+  bool hasDeadLock = false;      // takes the lock command, but stays open
+  bool writesAtRestart = false;  // begins the write cycle at a repeated Start too, against the data sheets
+  unsigned refusals = 0;         // so many bytes for the page get no acknowledge, though it is open
   uint64_t us = 0, busyUntil = 0;
   uint32_t pointer = 0;
   unsigned transfers = 0, writes = 0, resets = 0, lockCommands = 0;
@@ -45,6 +48,7 @@ class MemoryModel final : public testkit::I2cBus {
   void restart() {
     if (isBusy()) {
       for (uint8_t* byte : written_) *byte = 0xA5;
+      if (written_.empty()) isLocked = false;  // it was the lock command
     }
     busyUntil = 0;
     pointer = 0;
@@ -59,7 +63,7 @@ class MemoryModel final : public testkit::I2cBus {
     failed.raw = 259;
     if (now == Fault::Before || isGone || isBusy() || !selects(address)) return failed;
     if (txSize && !take(address, tx, txSize, rxSize == 0)) return failed;
-    if (now == Fault::After) return failed;
+    if (now == Fault::After || (rxSize && isBusy())) return failed;
     std::vector<uint8_t>& from = (address & 8) == 0 ? memory : isSecret_ ? uid : page;
     if (from.empty()) return failed;
     for (size_t i = 0; i < rxSize; ++i) rx[i] = from[(pointer + i) % from.size()];
@@ -109,10 +113,17 @@ class MemoryModel final : public testkit::I2cBus {
     if (isSecret_) pointer = 0;
     if (size <= g.wordAddressBytes) return true;
     if (isPage && isLocked) return false;
-    if (!withStop) return !isProtected;
+    if (isPage && refusals) return --refusals, false;
+    if (!withStop && !writesAtRestart) return !isProtected;
     ++writes;
     written_.clear();
-    if (isSecret_) return ++lockCommands, true;
+    if (isSecret_) {
+      ++lockCommands;
+      if (isProtected || !(tx[size - 1] & 2)) return true;
+      isLocked = !hasDeadLock;
+      busyUntil = us + 800 * g.writeCycleMs;
+      return true;
+    }
     const uint32_t first = pointer - pointer % g.pageSizeBytes;
     for (size_t i = g.wordAddressBytes; i < size; ++i) {
       const uint32_t at = first + (pointer - first + static_cast<uint32_t>(i) - g.wordAddressBytes) % g.pageSizeBytes;

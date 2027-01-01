@@ -44,7 +44,7 @@ and `pyserial`, and a repository checkout. It does not flash.
 | `--plan id_page` | The first 32 bytes of the Identification Page | The commands of that page, for a part that has one. A CRC shows that the memory has not changed |
 
 No plan can lock the Identification Page. The lock has its
-[own example and script](field-helpers.md#example-for-the-permanent-lock).
+[own example and script](../examples/permanent_lock/README.md).
 
 | Verdict | Exit code | Meaning |
 | --- | --- | --- |
@@ -96,6 +96,11 @@ and runs both plans against it, once good and then with more than 30 faults of
 the memory, the board and the answers. None of these may end as PASS
 (`tools/test_run_24cxx_hil.py`). The script and the plan are checked by that, not
 the hardware.
+
+The script of the permanent lock has the same kind of test with its own console
+(`tools/test_run_24cxx_permanent.py`). CI stores the result as
+`permanent-model-proof`. Without this file for its commit the script does not
+open a port.
 
 ## USB and console settings
 
@@ -295,6 +300,11 @@ it had erased the region, and the board then started with
     and stuck buses. Capture up to nine recovery clocks, SDA high with SCL high,
     START and the final STOP. Verify bounded failure, pointer invalidation and
     the post-STOP wait before subsequent I2C access on both frameworks.
+13. On a memory that you can lose, first choice a ZD24C32A, run `state` of the
+    [permanent lock example](../examples/permanent_lock/README.md). It must say
+    `locked=no`, `page_open=3` and `memory_open=3`: then a repeated START after a
+    data byte begins no write cycle, or the next transfer would have failed.
+    Then lock the page with `tools/run_24cxx_permanent.py`.
 
 The table summarizes the December 4–5, 2026 serial sessions on the ESP32-S3
 bench board and the operator's December 8 identification notes. The runner and
@@ -314,6 +324,7 @@ the bench tool of release 1.1.1 made these results, it has the words of that tim
 | 10 | All five suites, both examples; interrupted programming then `restore confirm`, both examples; interrupted restoration, Arduino | Interrupted restoration on the native example |
 | 11 | Equal update with zero writes and a one-chunk change, WP low, both examples | WP high: needs R23 removed so R22 (10 kΩ) pulls WP high; deferred |
 | 12 | `iface_reset` on an idle bus, both examples | WP GPIO; recoverable and stuck buses; recovery captures |
+| 13 | — | All: the ZD24C02B has no Identification Page |
 
 Long-run checks: mixed write/read soaks of 1 h at 1 MHz and 8 h and 8 h 51 min
 at 400 kHz, and the runner's 24-hour read-only soak at 100 kHz (2026-12-08), ran

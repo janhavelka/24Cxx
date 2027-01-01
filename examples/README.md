@@ -3,7 +3,7 @@
 `common/Eeprom24CxxConsole.cpp` is the console of both examples:
 `01_basic_bringup_cli` for Arduino and `esp_idf/basic` for native ESP-IDF. It
 reaches every function of the driver and of the memory, except the permanent
-lock of the Identification Page, which has [its own example](../docs/field-helpers.md#example-for-the-permanent-lock).
+lock of the Identification Page, which has [its own example](permanent_lock/README.md).
 
 The rules of all commands, the serial ports and the I2C bus come from
 `common/testkit`, a copy of the shared parts of the THYMOS device libraries.

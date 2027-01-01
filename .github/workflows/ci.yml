@@ -15,6 +15,12 @@ jobs:
       - run: python3 tools/testkit/check_copy.py
       - run: python3 tools/testkit/check_results.py
       - run: python3 tools/run_24cxx_hil.py --bench docs/hil/bench.example.json --dry-run --full
+      # The lock of a real chip needs this file: the runner saw every fault of the chip model at this commit.
+      - run: python3 tools/test_run_24cxx_permanent.py build/console_permanent_lock --proof build/permanent-model-proof.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: permanent-model-proof
+          path: build/permanent-model-proof.json
   docs:
     runs-on: ubuntu-24.04
     steps:
@@ -39,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [esp32s2dev, esp32s3dev]
+        target: [esp32s2dev, esp32s3dev, esp32s3_permanent_lock]
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - run: python3 -m pip install platformio==6.1.19
@@ -61,3 +67,4 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           idf.py -C examples/esp_idf/basic set-target ${{ matrix.target }} build
+          idf.py -C examples/permanent_lock set-target ${{ matrix.target }} build

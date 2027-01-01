@@ -111,22 +111,24 @@ holds the other data.
 
 ## Example for the permanent lock
 
-The normal examples and the test runner never lock the page. The lock gets its
-own example for Arduino and ESP-IDF and its own runner script later. They must:
+The normal examples and the normal hardware test never lock the page. The lock
+has its own example for Arduino and ESP-IDF,
+[`examples/permanent_lock`](../examples/permanent_lock/README.md), and in a
+checkout its own script `tools/run_24cxx_permanent.py`. Rules for both:
 
-- have "permanent" in their names and share no command with the normal console,
-  and never be part of the normal runner or its long runs;
-- change nothing at the start, and show the part, the address and what will be
-  permanent;
-- ask for the number of the chip on the command line: the unique ID of a
-  ZD24C32A, or a number that the operator gave to another part;
-- save the plan, the page and, where possible, the lock state on disk first;
-- lock only after a typed confirmation that names this chip;
-- send the command once. After a lost answer they only read and report;
-- prove the result: the lock state where the part can show it, on every part a
-  page write that the chip refuses, then the unchanged page and a main memory
-  that still takes writes;
-- end with one clear line: locked, not locked, or not known.
+- They have "permanent" in their names. `tools/check_contracts.py` finds the
+  call of the lock in any other example.
+- The start writes nothing and shows the part, its address and its serial
+  number. That is the unique ID of a ZD24C32A, or a random number in the page
+  of another part.
+- The lock needs this number, a page that was written and read back since the
+  start, and a proven open page.
+- The script stores the plan, the page and the lock state first. A person types
+  a sentence with the serial number.
+- The command is sent once. After a lost answer they only read.
+- The proof is a refused write, an unchanged page and a main memory that still
+  takes a byte, all again after a power cycle.
+- The end says what is permanent now and what is not known.
 
 ## Synchronous access and typed storage
 

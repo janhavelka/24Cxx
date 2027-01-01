@@ -34,6 +34,13 @@ All notable changes to EEPROM24Cxx are documented here. The format follows
   and gives a verdict. CI runs the same plan against the console with a model of
   the memory, good and with more than 30 faults. See the
   [hardware validation guide](docs/hardware-validation.md#hardware-test).
+- `examples/permanent_lock` for Arduino and ESP-IDF is the only example that can
+  lock the Identification Page. It needs the serial number of the chip, a page
+  that was written and read back, and a proven open page. Its `state` also tells
+  on an ESP32 whether the page is locked, without a write.
+  `tools/run_24cxx_permanent.py` does the lock with a person at the board and
+  proves it, also after a power cycle. Tested with a model of the memory, not yet
+  with a real chip.
 - The examples take the memory for the start from the build defines
   `EEPROM24CXX_MODEL` and `EEPROM24CXX_I2C_ADDRESS`.
 - The driver header lists all calls that write, with their effect, limits and

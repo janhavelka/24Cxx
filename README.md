@@ -21,7 +21,8 @@ An address ACK establishes neither identity nor capacity.
 - Reach every function except the permanent lock from the
   [diagnostic console](examples/README.md) on ESP32-S2 or ESP32-S3 with Arduino
   or native ESP-IDF. It writes nothing at the start, and every command that
-  writes asks for the word `confirm`.
+  writes asks for the word `confirm`. The lock has
+  [its own example](examples/permanent_lock/README.md).
 
 ## Integration
 

@@ -7,6 +7,8 @@
 - [Chip coverage and field helpers](field-helpers.md): Zetta functions, blocking
   facade, typed storage, updates and current-address reads
 - [Diagnostic console](../examples/README.md): build, flash, commands and answers
+- [Permanent lock](../examples/permanent_lock/README.md) of the Identification
+  Page: example, parts that fit and proof
 - [Hardware validation](hardware-validation.md): test of a board, bench file,
   USB settings, board notes and remaining bench work
 - [Bench results](validation.md#summary) and [software verification](validation.md#software-verification)

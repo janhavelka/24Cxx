@@ -29,6 +29,8 @@ REQUIRED = {
     "examples/esp_idf/basic/main/main.cpp", "examples/esp_idf/basic/sdkconfig.defaults",
     "examples/esp_idf/basic/sdkconfig.defaults.esp32s2", "examples/esp_idf/basic/sdkconfig.defaults.esp32s3",
     "examples/esp_idf/basic/platformio.ini", "examples/esp_idf/basic/version_metadata.py",
+    "examples/permanent_lock/README.md", "examples/permanent_lock/CMakeLists.txt", "examples/permanent_lock/main/CMakeLists.txt",
+    "examples/permanent_lock/main/main.cpp", "examples/permanent_lock/main/PermanentLock.h", "examples/permanent_lock/main/PermanentLock.cpp",
     "platformio-pins.ini",
     "docs/integration.md", "docs/field-helpers.md", "docs/validation.md", "docs/reference/README.md",
 }
